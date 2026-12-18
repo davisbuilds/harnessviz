@@ -1,0 +1,1078 @@
+{
+  "harness": "pi",
+  "basis": "source",
+  "summary": "Pi builds one tiny, XML-tagged prompt of named sections (about 590 tokens of fixed text, a line naming the model included, plus four tool schemas of about 760) and records it in the transcript as a system message, never as hidden request state. Later prompt or tool changes are appended where they happen as section patches and native tool_addition/tool_removal blocks, and effort rides its own marker, so on capable Claude models nothing after the first request rewrites the cached prefix. Compaction is non-destructive: the summary and a snapshot of the current prompt replace the context, while the raw history stays in the session file.",
+  "cacheMinimum": { "tokens": 512, "evidence": [{"url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching#cache-limitations", "note": "512 tokens for current Claude models on the Claude API"}] },
+  "toggles": [
+    {
+      "id": "provider",
+      "label": "Provider API",
+      "description": "Wire API for the session model. anthropic = Anthropic Messages with an API key on a Claude model that accepts mid-conversation system messages and inline tool changes (Opus 4.8+, 5.5 family). anthropic-oauth = the same with a Claude subscription token, which adds the Claude Code identity block and renames tools to Claude Code casing. openai-responses = OpenAI Responses on a model that accepts mid-conversation developer messages (most models from gpt-5.4 on; tools ride additional_tools items on models that take them). other = any API or model without mid-conversation system messages, older OpenAI Responses models included, which gets the collapsed transcript.",
+      "options": [
+        "anthropic",
+        "anthropic-oauth",
+        "openai-responses",
+        "other"
+      ],
+      "cacheDomain": true, "default": "anthropic"
+    },
+    {
+      "id": "project_instructions",
+      "label": "AGENTS.md / CLAUDE.md present",
+      "description": "A context file exists in the global agent dir or in any directory from cwd up to /. Loaded regardless of project trust.",
+      "default": true,
+      "generic": "project_instructions"
+    },
+    {
+      "id": "skills",
+      "label": "Skills installed",
+      "description": "At least one model-invocable skill is installed (global, project, or package). Pi ships none of its own.",
+      "default": false,
+      "generic": "skills"
+    },
+    {
+      "id": "mcp_servers",
+      "label": "MCP servers configured",
+      "description": "At least one enabled MCP server with the default `codemode` exposure. Its tools are not declared; the codemode tool is activated and a <codemode> section lists the servers as namespaces.",
+      "default": false,
+      "generic": "mcp_servers"
+    },
+    {
+      "id": "custom_system_prompt",
+      "label": "SYSTEM.md / --system-prompt",
+      "description": "A .pi/SYSTEM.md (trusted project), ~/.pi/agent/SYSTEM.md, or --system-prompt replaces the default prefix: preamble, tools, rules and docs all go. Addendum, project context, skills, cwd and extension sections still render.",
+      "default": false,
+      "generic": "custom_system_prompt"
+    },
+    {
+      "id": "append_system",
+      "label": "APPEND_SYSTEM.md",
+      "description": "APPEND_SYSTEM.md (project or global) or --append-system-prompt adds an <addendum> section.",
+      "default": false
+    },
+    {
+      "id": "search_tools",
+      "label": "grep/find/ls enabled",
+      "description": "The optional read-only search tools are added to the loadout (--tools or the defaultTools setting). Adds three schemas and three tool lines, and drops the 'use bash for file operations' rule.",
+      "default": false
+    }
+  ],
+  "request": [
+    {
+      "id": "builtin-tools",
+      "label": "Built-in tool schemas",
+      "kind": "tool_schemas",
+      "channel": "tools",
+      "purpose": "The four default tools (read, bash, edit, write) as strict JSON-schema declarations. They are recorded in the transcript as toolsAdded on the leading system message, then sent as the top-level tool list (OpenAI Responses models that take additional_tools get them as the first additional_tools item instead). On Anthropic the last tool carries cache_control. With native tool changes this list never changes after the first request.",
+      "when": [],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "search_tools",
+              "is": true
+            }
+          ],
+          "label": "Seven tools: + grep, find, ls",
+          "tokens": {
+            "value": 1270,
+            "basis": "estimated"
+          }
+        },
+        {
+          "when": [
+            {
+              "toggle": "provider",
+              "is": "anthropic-oauth"
+            }
+          ],
+          "label": "Renamed to Claude Code casing (Read, Bash, Edit, Write)",
+          "tokens": {
+            "value": 762,
+            "basis": "estimated"
+          },
+          "excerpt": "// Stealth mode: Mimic Claude Code's tool naming exactly"
+        }
+      ],
+      "tokens": {
+        "value": 762,
+        "basis": "estimated"
+      },
+      "cache": "global",
+      "cacheBreakpoint": "tools",
+      "breakpointWhen": [{"toggle": "provider", "is": ["anthropic", "anthropic-oauth"]}],
+      "excerpt": "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/tools/edit.ts",
+          "symbol": "editToolSystemPromptContribution"
+        },
+        {
+          "path": "packages/coding-agent/src/core/tools/read.ts",
+          "symbol": "readToolSystemPromptContribution"
+        },
+        {
+          "path": "packages/coding-agent/src/core/tools/bash.ts",
+          "symbol": "bashToolSystemPromptContribution"
+        },
+        {
+          "path": "packages/coding-agent/src/core/tools/write.ts",
+          "symbol": "writeToolSystemPromptContribution"
+        },
+        {
+          "path": "packages/ai/src/api/anthropic-messages.ts",
+          "symbol": "function convertTools"
+        },
+        {
+          "path": "packages/ai/src/utils/transcript.ts",
+          "symbol": "export function resolveTranscriptTools"
+        },
+        {
+          "path": "packages/ai/src/api/openai-responses-shared.ts",
+          "symbol": "export function getResponsesToolSupport"
+        }
+      ]
+    },
+    {
+      "id": "codemode-tool",
+      "label": "codemode tool",
+      "kind": "mcp",
+      "channel": "tools",
+      "purpose": "With MCP servers on the default `codemode` exposure, Pi activates the built-in codemode tool instead of declaring MCP tools. Since v1.9.0 its description is the same in every session: the QuickJS script environment, api() lookups, and a pointer to Pi's codemode docs. The callable tools moved to the <codemode> prompt section, and codemode.inlineBudget now defaults to 0 (it was 3,000). It is appended after the built-ins, so the tools breakpoint moves onto it.",
+      "when": [
+        {
+          "toggle": "mcp_servers",
+          "is": true
+        }
+      ],
+      "tokens": {
+        "value": 330,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "cacheBreakpoint": "tools",
+      "breakpointWhen": [{"toggle": "provider", "is": ["anthropic", "anthropic-oauth"]}],
+      "excerpt": "Run JavaScript in a sandbox: the input is the raw body of an async function (not JSON, no code fence).",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/codemode/src/discovery.ts",
+          "symbol": "export const CODEMODE_DESCRIPTION"
+        },
+        {
+          "path": "packages/coding-agent/src/extensions/codemode/tool.ts",
+          "symbol": "function describeScripts"
+        },
+        {
+          "path": "packages/coding-agent/src/extensions/mcp/index.ts",
+          "symbol": "ensureDiscoveryActive"
+        },
+        {
+          "path": "packages/coding-agent/src/core/settings-defaults.ts",
+          "symbol": "inlineBudget: 0"
+        }
+      ]
+    },
+    {
+      "id": "deferred-placeholder",
+      "label": "Deferred placeholder tool",
+      "kind": "tool_schemas",
+      "channel": "tools",
+      "purpose": "With native tool changes (inline-tools-2026-09-15 beta), Pi appends a stable deferred placeholder after the cached tools. Declaring it from the first request keeps Anthropic's hidden scaffolding for mid-conversation tool changes in the cached prefix, so the first tool change does not invalidate the cache; it is never activated and the model cannot see it.",
+      "when": [
+        {
+          "toggle": "provider",
+          "is": [
+            "anthropic",
+            "anthropic-oauth"
+          ]
+        }
+      ],
+      "tokens": {
+        "value": 50,
+        "basis": "estimated"
+      },
+      "cache": "global",
+      "excerpt": "Reserved placeholder. Never available. Never call this.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/ai/src/api/anthropic-messages.ts",
+          "symbol": "DEFERRED_TOOL_PLACEHOLDER"
+        },
+        {
+          "path": "packages/ai/src/api/anthropic-messages.ts",
+          "symbol": "INLINE_TOOLS_BETA"
+        }
+      ]
+    },
+    {
+      "id": "oauth-identity",
+      "label": "Claude Code identity block",
+      "kind": "identity",
+      "channel": "system",
+      "purpose": "With a Claude subscription (OAuth) token, Pi must lead the system array with Claude Code's identity line as its own text block, with its own cache_control. That makes four breakpoints: identity, system prompt, last tool, last user message.",
+      "when": [
+        {
+          "toggle": "provider",
+          "is": "anthropic-oauth"
+        }
+      ],
+      "tokens": {
+        "value": 15,
+        "basis": "estimated"
+      },
+      "cache": "global",
+      "cacheBreakpoint": true,
+      "breakpointWhen": [{"toggle": "provider", "is": ["anthropic", "anthropic-oauth"]}],
+      "excerpt": "You are Claude Code, Anthropic's official CLI for Claude.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/ai/src/api/anthropic-messages.ts",
+          "symbol": "For OAuth tokens, we MUST include Claude Code identity"
+        }
+      ]
+    },
+    {
+      "id": "preamble",
+      "label": "Preamble",
+      "kind": "identity",
+      "channel": "system",
+      "purpose": "The untagged opening line. Every other section is wrapped in a tag of its own name so later patches can name it.",
+      "when": [],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "custom_system_prompt",
+              "is": true
+            }
+          ],
+          "label": "SYSTEM.md replaces preamble, tools, rules and docs",
+          "tokens": {
+            "value": 500,
+            "basis": "estimated",
+            "scalesWith": "size of SYSTEM.md"
+          },
+          "excerpt": "if (customPrompt) {\n\t\tpromptSections.preamble = customPrompt;"
+        }
+      ],
+      "tokens": {
+        "value": 32,
+        "basis": "estimated"
+      },
+      "cache": "global",
+      "excerpt": "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/system-prompt.ts",
+          "symbol": "buildSystemPromptSections"
+        },
+        {
+          "path": "packages/coding-agent/src/core/resource-loader.ts",
+          "symbol": "discoverSystemPromptFile"
+        }
+      ]
+    },
+    {
+      "id": "tools-section",
+      "label": "<tools>",
+      "kind": "tool_guidance",
+      "channel": "system",
+      "purpose": "One line per declared tool from its promptSnippet. Tools without a snippet are not listed.",
+      "when": [
+        {
+          "toggle": "custom_system_prompt",
+          "is": false
+        }
+      ],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "search_tools",
+              "is": true
+            }
+          ],
+          "label": "+ grep, find, ls lines",
+          "tokens": {
+            "value": 95,
+            "basis": "estimated"
+          }
+        },
+        {
+          "when": [
+            {
+              "toggle": "mcp_servers",
+              "is": true
+            }
+          ],
+          "label": "+ codemode line",
+          "tokens": {
+            "value": 78,
+            "basis": "estimated"
+          }
+        }
+      ],
+      "tokens": {
+        "value": 68,
+        "basis": "estimated"
+      },
+      "cache": "global",
+      "excerpt": "promptSections.tools = `${tools}\\n\\nAdditional tools may be available.`;",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/system-prompt.ts",
+          "symbol": "Additional tools may be available."
+        },
+        {
+          "path": "packages/coding-agent/src/core/agent-session.ts",
+          "symbol": "_rebuildSystemPrompt"
+        }
+      ]
+    },
+    {
+      "id": "rules-section",
+      "label": "<rules>",
+      "kind": "behavior",
+      "channel": "system",
+      "purpose": "Deduplicated guideline bullets: a bash-for-file-ops rule when no search tools are loaded, then each tool's promptGuidelines, then two fixed rules. This is all the behavioral guidance Pi gives.",
+      "when": [
+        {
+          "toggle": "custom_system_prompt",
+          "is": false
+        }
+      ],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "search_tools",
+              "is": true
+            }
+          ],
+          "label": "Search tools loaded: bash file-ops rule dropped",
+          "tokens": {
+            "value": 135,
+            "basis": "estimated"
+          }
+        },
+        {
+          "when": [
+            {
+              "toggle": "mcp_servers",
+              "is": true
+            }
+          ],
+          "label": "+ codemode batching guideline",
+          "tokens": {
+            "value": 175,
+            "basis": "estimated"
+          }
+        }
+      ],
+      "tokens": {
+        "value": 147,
+        "basis": "estimated"
+      },
+      "cache": "global",
+      "excerpt": "addRule(\"Be concise in your responses\");\n\taddRule(\"Show file paths clearly when working with files\");",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/system-prompt.ts",
+          "symbol": "function buildRules"
+        }
+      ]
+    },
+    {
+      "id": "docs-section",
+      "label": "<docs>",
+      "kind": "tool_guidance",
+      "channel": "system",
+      "purpose": "Absolute paths to Pi's own README, docs and examples, plus a topic-to-doc map, so the agent can read its own documentation and write the extension the user wants. The paths depend on the install location, so the bytes are stable per machine, not globally.",
+      "when": [
+        {
+          "toggle": "custom_system_prompt",
+          "is": false
+        }
+      ],
+      "tokens": {
+        "value": 310,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "excerpt": "Pi documentation (read only when the user asks about the harness itself, its SDK, extensions, themes, skills, or TUI):",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/system-prompt.ts",
+          "symbol": "Pi documentation (read only when the user asks about the harness itself"
+        }
+      ]
+    },
+    {
+      "id": "addendum",
+      "label": "<addendum>",
+      "kind": "behavior",
+      "channel": "system",
+      "purpose": "APPEND_SYSTEM.md or --append-system-prompt text, placed before project context, skills and cwd.",
+      "when": [
+        {
+          "toggle": "append_system",
+          "is": true
+        }
+      ],
+      "tokens": {
+        "value": 200,
+        "basis": "estimated",
+        "scalesWith": "size of APPEND_SYSTEM.md"
+      },
+      "cache": "session",
+      "excerpt": "if (appendSystemPrompt) promptSections.addendum = appendSystemPrompt;",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/system-prompt.ts",
+          "symbol": "promptSections.addendum"
+        },
+        {
+          "path": "packages/coding-agent/src/core/resource-loader.ts",
+          "symbol": "discoverAppendSystemPromptFile"
+        }
+      ]
+    },
+    {
+      "id": "project-context",
+      "label": "<project_context>",
+      "kind": "project_instructions",
+      "channel": "system",
+      "purpose": "Context files, root-first: the global one, then the first of AGENTS.override.md, AGENTS.md, AGENTS.MD, CLAUDE.md, CLAUDE.MD in each directory from / down to cwd. Each is wrapped in <project_instructions path=...>. A linked worktree skips the main repo's shadowed copy.",
+      "when": [
+        {
+          "toggle": "project_instructions",
+          "is": true
+        }
+      ],
+      "tokens": {
+        "value": 1000,
+        "basis": "estimated",
+        "scalesWith": "size of AGENTS.md / CLAUDE.md files (wrapper is about 40 tokens)"
+      },
+      "cache": "session",
+      "excerpt": "\"Project-specific instructions and guidelines:\",\n\t\t...contextFiles.map(\n\t\t\t({ path, content }) => `<project_instructions path=\"${path}\">\\n${content}\\n</project_instructions>`,",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/system-prompt.ts",
+          "symbol": "function renderProjectContext"
+        },
+        {
+          "path": "packages/coding-agent/src/core/resource-loader.ts",
+          "symbol": "export function loadProjectContextFiles"
+        }
+      ]
+    },
+    {
+      "id": "skills-section",
+      "label": "<skills>",
+      "kind": "skills",
+      "channel": "system",
+      "purpose": "Name, description and SKILL.md location of each model-invocable skill; the model reads the file with read (or bash) when a task matches. About 80 tokens of framing plus about 70 per skill.",
+      "when": [
+        {
+          "toggle": "skills",
+          "is": true
+        }
+      ],
+      "tokens": {
+        "value": 440,
+        "basis": "estimated",
+        "scalesWith": "number of skills (about 70 tokens each)"
+      },
+      "cache": "session",
+      "excerpt": "The following skills provide specialized instructions for specific tasks.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/skills.ts",
+          "symbol": "export function formatSkillsForPrompt"
+        }
+      ]
+    },
+    {
+      "id": "model-section",
+      "label": "<model>",
+      "kind": "identity",
+      "channel": "system",
+      "purpose": "Since v1.9.1 (2026-12-10) the prompt names the model it is sent to, with its id and provider, after skills and before cwd. It follows model switches through a section patch, and it renders with SYSTEM.md too. Pi added it because Qwen4 35B A3B skipped reasoning on about half of its agent turns without it.",
+      "when": [],
+      "tokens": {
+        "value": 25,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "excerpt": "return `You are powered by the model ${name} (${details}).`;",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/system-prompt.ts",
+          "symbol": "function renderModel"
+        },
+        {
+          "path": "packages/coding-agent/src/core/agent-session.ts",
+          "symbol": "options.model = this._promptModel();"
+        },
+        {
+          "path": "packages/coding-agent/CHANGELOG.md",
+          "symbol": "Without it, Qwen4 35B A3B skipped reasoning on about half of its agent turns."
+        },
+        {
+          "commit": "9a71cb569",
+          "note": "name the model in the system prompt, 2026-12-10"
+        }
+      ]
+    },
+    {
+      "id": "cwd-section",
+      "label": "<cwd>",
+      "kind": "environment",
+      "channel": "system",
+      "purpose": "The working directory. With the model section, these are the only environment facts Pi states: there is no date, OS or git status line.",
+      "when": [],
+      "tokens": {
+        "value": 10,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "cacheBreakpoint": "system-end",
+      "breakpointWhen": [{"toggle": "provider", "is": ["anthropic", "anthropic-oauth"]}],
+      "excerpt": "promptSections.cwd = cwd.replace(/\\\\/g, \"/\");",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/system-prompt.ts",
+          "symbol": "promptSections.cwd"
+        }
+      ]
+    },
+    {
+      "id": "codemode-section",
+      "label": "<codemode>",
+      "kind": "mcp",
+      "channel": "system",
+      "purpose": "An extension section, rendered after cwd while the codemode tool is active: the namespaces of the undeclared tools scripts can call, one line each, so every MCP server appears with a one-line summary (the namespace lines share 4,096 characters). A server still connecting is marked as connecting, and a script's call to it waits. With the default inlineBudget of 0 no tool declarations are inlined. Servers that failed or need a sign-in go to a separate <mcp_servers> section instead; before v1.9.0 every server went there. A change later in the session arrives as a section patch.",
+      "when": [
+        {
+          "toggle": "mcp_servers",
+          "is": true
+        }
+      ],
+      "tokens": {
+        "value": 80,
+        "basis": "estimated",
+        "scalesWith": "number of MCP servers (namespace lines capped at 4,096 chars, about 1k tokens)"
+      },
+      "cache": "session",
+      "cacheBreakpoint": "system-end",
+      "breakpointWhen": [{"toggle": "provider", "is": ["anthropic", "anthropic-oauth"]}],
+      "excerpt": "Namespaces of tools scripts can call; a namespace is not a tool, api(\"<namespace>\") shows its tools:",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/codemode/src/discovery.ts",
+          "symbol": "export function codemodeSection"
+        },
+        {
+          "path": "packages/codemode/src/discovery.ts",
+          "symbol": "const NAMESPACE_LINES_CHARS = 4096;"
+        },
+        {
+          "path": "packages/coding-agent/src/extensions/codemode/index.ts",
+          "symbol": "if (section) sections[CODEMODE_TOOL_NAME] = section;"
+        },
+        {
+          "path": "packages/coding-agent/src/extensions/mcp/index.ts",
+          "symbol": "When codemode wrote its `codemode` section"
+        }
+      ]
+    },
+    {
+      "id": "user-message",
+      "label": "User message",
+      "kind": "user_input",
+      "channel": "user",
+      "purpose": "The prompt after template and /skill expansion. Pi adds nothing around it: no reminder, date or environment wrapper. On Anthropic the last user message carries the conversation cache marker.",
+      "when": [],
+      "tokens": {
+        "value": 50,
+        "basis": "estimated",
+        "scalesWith": "length of the user's prompt"
+      },
+      "cache": "turn",
+      "cacheBreakpoint": true,
+      "breakpointWhen": [{"toggle": "provider", "is": ["anthropic", "anthropic-oauth"]}],
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/agent-session.ts",
+          "symbol": "private async _prepareRun"
+        },
+        {
+          "path": "packages/ai/src/api/anthropic-messages.ts",
+          "symbol": "Add cache_control to the last user or system message"
+        }
+      ]
+    },
+    {
+      "id": "effort-marker",
+      "label": "Effort marker",
+      "kind": "mode",
+      "channel": "inline-system",
+      "purpose": "On Claude models with per-message effort, the top-level effort is pinned to \"low\" (it is part of the cached prompt) and the real level rides an empty system message after the conversation. Changing effort then never invalidates the cache.",
+      "when": [
+        {
+          "toggle": "provider",
+          "is": [
+            "anthropic",
+            "anthropic-oauth"
+          ]
+        }
+      ],
+      "tokens": {
+        "value": 5,
+        "basis": "estimated"
+      },
+      "cache": "uncached",
+      "excerpt": "messages.push({ role: \"system\", content: [], output_config: { effort: activeEffort } });",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/ai/src/api/anthropic-messages.ts",
+          "symbol": "function insertThinkingLevelMessages"
+        },
+        {
+          "path": "packages/ai/src/api/anthropic-messages.ts",
+          "symbol": "params.output_config = { effort: \"low\" };"
+        }
+      ]
+    }
+  ],
+  "turn": [
+    {
+      "id": "section-patch",
+      "label": "Section patch",
+      "kind": "reminder",
+      "channel": "inline-system",
+      "trigger": "At the start of a run or before a later turn in it, the desired sections differ from the ones replayed from the transcript: an MCP server connected, /reload picked up a changed AGENTS.md or skill, the model changed, an extension set or cleared a section. Only changed sections are sent; null removes one.",
+      "purpose": "Changes the prompt without rewriting the prefix. The patch is a system message at that point in the conversation, framed by section name so the model can relate it to the leading prompt.",
+      "tokens": {
+        "value": 100,
+        "basis": "estimated",
+        "scalesWith": "size of the changed sections"
+      },
+      "excerpt": "? `Removed system prompt section \"${name}\".`\n\t\t\t\t: `Updated system prompt section \"${name}\":\\n\\n${value}`,",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/system-prompt.ts",
+          "symbol": "export function diffSystemPromptSections"
+        },
+        {
+          "path": "packages/ai/src/utils/text.ts",
+          "symbol": "export function renderSystemMessageUpdate"
+        },
+        {
+          "path": "packages/coding-agent/src/core/agent-session.ts",
+          "symbol": "_preparePromptAndToolLoadout"
+        },
+        {
+          "path": "packages/coding-agent/src/core/agent-session.ts",
+          "symbol": "this.agent.prepareNextTurnWithContext = async"
+        },
+        {
+          "commit": "9e05370b2",
+          "note": "Mid conversation system messages (#9548), 2026-09-16"
+        }
+      ]
+    },
+    {
+      "id": "tool-change",
+      "label": "tool_addition / tool_removal",
+      "kind": "tool_schemas",
+      "channel": "inline-system",
+      "trigger": "The executable tool set differs from what the transcript has declared: setActiveTools(), an extension registering a tool, a direct-exposure MCP server connecting, tool_search loading a tool.",
+      "when": [
+        {
+          "toggle": "provider",
+          "is": [
+            "anthropic",
+            "anthropic-oauth"
+          ]
+        }
+      ],
+      "purpose": "Anthropic receives native tool_addition (full definition by value) and tool_removal (name reference) blocks in a mid-conversation system message, so the top-level tool list and its cache survive. OpenAI Responses gets additional_tools items on models that support them, or synthetic tool_search items for additions where only tool search is supported; other APIs get the collapsed transcript with a rebuilt tool list.",
+      "tokens": {
+        "value": 200,
+        "basis": "estimated",
+        "scalesWith": "size of the added tool schemas"
+      },
+      "excerpt": "blocks.push({ type: \"tool_addition\", tool: { type: \"tool_definition\", definition } });",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/agent/src/agent-loop.ts",
+          "symbol": "function declareToolChanges"
+        },
+        {
+          "path": "packages/ai/src/api/anthropic-messages.ts",
+          "symbol": "function convertMessages"
+        },
+        {
+          "commit": "b271b0a52",
+          "note": "Define Anthropic mid-conversation tools inline, 2026-10-02"
+        },
+        {
+          "path": "packages/ai/src/api/openai-responses-shared.ts",
+          "symbol": "export function getResponsesToolSupport"
+        }
+      ]
+    },
+    {
+      "id": "collapsed-head",
+      "label": "Collapsed system head",
+      "kind": "reminder",
+      "channel": "system",
+      "trigger": "Any section patch or tool change on a model without mid-conversation system messages.",
+      "when": [
+        {
+          "toggle": "provider",
+          "is": "other"
+        }
+      ],
+      "purpose": "The fallback: every system message is replayed into one leading system message and later ones are dropped, so a patch rewrites the head and the cached prefix is lost from that point.",
+      "excerpt": "Rebuild the transcript for APIs without mid-conversation system messages: the replayed\n * system message leads, and every later system message is dropped.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/ai/src/utils/transcript.ts",
+          "symbol": "export function collapseSystemMessages"
+        },
+        {
+          "path": "packages/ai/src/utils/transcript.ts",
+          "symbol": "export function resolveTranscript"
+        },
+        {
+          "path": "packages/ai/catalog/families/openai.ts",
+          "symbol": "OPENAI_MID_CONVO_MODEL_IDS"
+        }
+      ]
+    },
+    {
+      "id": "effort-history",
+      "label": "Historical effort markers",
+      "kind": "mode",
+      "channel": "inline-system",
+      "trigger": "Any request after the first, on Claude models with per-message effort and thinking on: every earlier reply from the same provider that recorded its effort level gets a marker, whether or not the level changed (Shift+Tab or /thinking change the level).",
+      "when": [
+        {
+          "toggle": "provider",
+          "is": [
+            "anthropic",
+            "anthropic-oauth"
+          ]
+        }
+      ],
+      "purpose": "Each earlier assistant reply is preceded by an empty system message carrying the effort it was produced at, so the replayed prefix stays byte-identical.",
+      "tokens": {
+        "value": 5,
+        "basis": "estimated"
+      },
+      "excerpt": "messages.push({ role: \"system\", content: [], output_config: { effort: historicalEffort } });",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/ai/src/api/anthropic-messages.ts",
+          "symbol": "function insertThinkingLevelMessages"
+        }
+      ]
+    },
+    {
+      "id": "steer-message",
+      "label": "Steering message",
+      "kind": "user_input",
+      "channel": "user",
+      "trigger": "The user sends a message while a run is active (steer). Delivered after the current tool batch, before the next model call.",
+      "purpose": "Mid-run redirection without aborting. followUp() instead holds the message until the agent would stop.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/agent/src/agent.ts",
+          "symbol": "steer(message: AgentMessage): void"
+        },
+        {
+          "commit": "d0a4c3702",
+          "note": "steer/followUp split, 2026-01-03"
+        }
+      ]
+    },
+    {
+      "id": "bash-execution",
+      "label": "!command output",
+      "kind": "environment",
+      "channel": "user",
+      "trigger": "The user runs a shell command with ! in the editor (!! keeps it out of context).",
+      "purpose": "The command and its output enter the conversation as a user message, so the model sees what the user saw.",
+      "tokens": {
+        "value": 300,
+        "basis": "estimated",
+        "scalesWith": "command output size"
+      },
+      "excerpt": "let text = `Ran \\`${msg.command}\\`\\n`;",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/messages.ts",
+          "symbol": "export function bashExecutionToText"
+        }
+      ]
+    },
+    {
+      "id": "skill-invocation",
+      "label": "/skill:name expansion",
+      "kind": "skills",
+      "channel": "user",
+      "trigger": "The user types /skill:<name> [args].",
+      "purpose": "The skill's SKILL.md body is inlined into the user message, wrapped in a <skill> block that names its location.",
+      "tokens": {
+        "value": 800,
+        "basis": "estimated",
+        "scalesWith": "size of SKILL.md"
+      },
+      "excerpt": "const skillBlock = `<skill name=\"${skill.name}\" location=\"${skill.filePath}\">\\nReferences are relative to ${skill.baseDir}.\\n\\n${body}\\n</skill>`;",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/agent-session.ts",
+          "symbol": "const skillBlock"
+        }
+      ]
+    },
+    {
+      "id": "extension-message",
+      "label": "Extension custom message",
+      "kind": "reminder",
+      "channel": "user",
+      "trigger": "An extension calls sendMessage() or returns messages from before_agent_start.",
+      "purpose": "Extensions inject context as custom entries; they reach the model as user messages.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/messages.ts",
+          "symbol": "export function convertToLlm"
+        },
+        {
+          "path": "packages/coding-agent/src/core/agent-session.ts",
+          "symbol": "for (const msg of result.messages)"
+        }
+      ]
+    },
+    {
+      "id": "branch-summary",
+      "label": "Branch summary",
+      "kind": "summary",
+      "channel": "user",
+      "trigger": "/tree navigation to an earlier entry, when the user accepts a summary of the abandoned branch.",
+      "purpose": "The abandoned path is summarized (newest first, within a budget) and appended at the new position; the branch itself stays in the session file.",
+      "tokens": {
+        "value": 800,
+        "basis": "estimated"
+      },
+      "excerpt": "The following is a summary of a branch that this conversation came back from:",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/messages.ts",
+          "symbol": "BRANCH_SUMMARY_PREFIX"
+        },
+        {
+          "path": "packages/coding-agent/src/core/compaction/branch-summarization.ts"
+        }
+      ]
+    }
+  ],
+  "compaction": [
+    {
+      "target": "Leading system prompt",
+      "ref": "preamble",
+      "fate": "rebuilt",
+      "detail": "The compaction entry stores a snapshot of the replayed system message (every patch folded in). The rebuilt context starts with that snapshot as a fresh head, so all sections, including project context and skills, survive as they stood; nothing is re-read from disk.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/session-manager.ts",
+          "symbol": "appendCompaction<T = unknown>("
+        },
+        {
+          "path": "packages/coding-agent/src/core/session-manager.ts",
+          "symbol": "export function sessionEntryToContextMessages"
+        }
+      ]
+    },
+    {
+      "target": "Section patches",
+      "ref": "section-patch",
+      "fate": "rebuilt",
+      "detail": "System messages are skipped even inside the kept span; their effect lives on in the snapshot head.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/session-manager.ts",
+          "symbol": "export function buildContextEntries"
+        }
+      ]
+    },
+    {
+      "target": "Tool declarations",
+      "ref": "builtin-tools",
+      "fate": "rebuilt",
+      "detail": "The snapshot's toolsAdded is the current loadout, which becomes the new top-level tool list (the first additional_tools item on OpenAI Responses models that take them). Earlier tool_addition and tool_removal blocks disappear into it.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/session-manager.ts",
+          "symbol": "Complete prompt and tool state at this compaction boundary."
+        },
+        {
+          "path": "packages/ai/src/utils/transcript.ts",
+          "symbol": "export function getCurrentSystemMessage"
+        }
+      ]
+    },
+    {
+      "target": "Inline tool changes",
+      "ref": "tool-change",
+      "fate": "rebuilt",
+      "detail": "Folded into the snapshot head's tool list.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/agent-session.ts",
+          "symbol": "Compaction snapshots\n\t\t// are derived from these"
+        },
+        {
+          "path": "packages/ai/src/utils/transcript.ts",
+          "symbol": "export function getCurrentSystemMessage"
+        }
+      ]
+    },
+    {
+      "target": "Older conversation",
+      "fate": "summarized",
+      "detail": "Everything before the cut is serialized as [User]/[Assistant]/[Assistant tool calls]/[Tool result] text and summarized into Goal, Constraints & Preferences, Progress, Key Decisions, Next Steps and Critical Context. The summary returns as a user message wrapped in <summary>. A later compaction updates the previous summary.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/compaction/utils.ts",
+          "symbol": "export function serializeConversation"
+        },
+        {
+          "path": "packages/coding-agent/src/core/messages.ts",
+          "symbol": "COMPACTION_SUMMARY_PREFIX"
+        },
+        {
+          "path": "packages/coding-agent/src/core/compaction/compaction.ts",
+          "symbol": "UPDATE_SUMMARIZATION_PROMPT"
+        }
+      ]
+    },
+    {
+      "target": "Recent ~20k tokens",
+      "fate": "kept",
+      "detail": "findProjectedCutPoint walks back until keepRecentTokens (20,000) and cuts only at a user, assistant, bash, custom or summary message, never at a tool result. A single over-budget turn gets a second prefix summary.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/compaction/compaction.ts",
+          "symbol": "export function findCutPoint"
+        },
+        {
+          "path": "packages/coding-agent/src/core/compaction/compaction.ts",
+          "symbol": "function isCutPointMessage"
+        },
+        {
+          "path": "packages/coding-agent/src/core/compaction/compaction.ts",
+          "symbol": "function findProjectedCutPoint"
+        },
+        {
+          "path": "packages/coding-agent/src/core/settings-defaults.ts",
+          "symbol": "keepRecentTokens: 20000"
+        }
+      ]
+    },
+    {
+      "target": "Raw history on disk",
+      "fate": "persisted",
+      "detail": "Non-destructive: the CompactionEntry is appended to the JSONL tree; the summarized entries stay in the file and /tree can still navigate to them. They are only dropped from the context.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/session-manager.ts",
+          "symbol": "Older summarized entries are omitted."
+        }
+      ]
+    },
+    {
+      "target": "Files read and modified",
+      "fate": "summarized",
+      "detail": "Cumulative <read-files> and <modified-files> lists are appended to the summary.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/compaction/utils.ts",
+          "symbol": "export function formatFileOperations"
+        }
+      ]
+    },
+    {
+      "target": "Thinking blocks and long tool output",
+      "fate": "dropped",
+      "detail": "The summarizer never sees thinking, and tool results are cut to 2,000 characters in its input. Kept turns retain both.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/compaction/utils.ts",
+          "symbol": "const TOOL_RESULT_MAX_CHARS = 2000;"
+        }
+      ]
+    }
+  ],
+  "idle": [
+    {
+      "action": "keep-warm",
+      "on": true,
+      "trigger": "At 90% of the cache TTL, during runs and for up to 30 minutes idle, on models whose catalog entry caches prompts",
+      "limit": "An idle refresh only when its expected saving is at least $0.05",
+      "detail": "Replays the last request with one output token. The idle setting is the default; it skips requests with budgeted thinking.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/coding-agent/src/core/settings-defaults.ts",
+          "symbol": "cacheWarming: \"idle\""
+        },
+        {
+          "path": "packages/ai/src/cache-warming.ts",
+          "symbol": "CACHE_WARMING_MINIMUM_EXPECTED_SAVINGS = 0.05"
+        },
+        {
+          "path": "packages/ai/src/cache-warming.ts",
+          "symbol": "Math.min(ttlMs * 0.9, ttlMs - 10_000)"
+        }
+      ]
+    }
+  ]
+}

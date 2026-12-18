@@ -1,0 +1,105 @@
+{
+  "harness": "cursor",
+  "basis": "documented",
+  "ordered": false,
+  "summary": "Cursor finishes every prompt on its own servers, with a separate harness for each model, so its request cannot be read or captured. This anatomy lists the parts Cursor documents in its context-usage categories and posts; their order, channels, sizes and cache markers are not public.",
+  "toggles": [
+    { "id": "model_family", "label": "Model family", "description": "Each model gets its own harness: instructions, tool set and edit format. Switching models mid-chat switches the harness and misses the cache.", "options": ["anthropic", "openai", "composer", "other"], "default": "anthropic", "cacheDomain": true },
+    { "id": "surface", "label": "Where the agent runs", "description": "Cloud agents get stronger wording to act without asking.", "options": ["local", "cloud"], "default": "local" },
+    { "id": "sandbox", "label": "Sandbox on", "description": "With the sandbox on, the Shell tool's description explains the limits set in the user's settings.", "default": true, "generic": "sandboxed" },
+    { "id": "rules", "label": "Rules or AGENTS.md", "description": "Team, project or user rules, or AGENTS.md files.", "default": true, "generic": "project_instructions" },
+    { "id": "skills", "label": "Skills", "description": "Skills on disk.", "default": false, "generic": "skills" },
+    { "id": "mcp", "label": "MCP servers", "description": "Connected MCP servers.", "default": false, "generic": "mcp_servers" }
+  ],
+  "request": [
+    {
+      "id": "system", "label": "System prompt (per model)", "kind": "behavior", "channel": "unknown", "cache": "unknown",
+      "purpose": "Cursor's built-in instructions, tuned per provider and model version. Cursor publishes Codex-specific examples; every model gets different text.",
+      "variants": [
+        { "when": [{ "toggle": "model_family", "is": ["anthropic"] }], "label": "Tuned for Anthropic models" },
+        { "when": [{ "toggle": "model_family", "is": ["openai"] }], "label": "Tuned for OpenAI models" },
+        { "when": [{ "toggle": "model_family", "is": ["composer"] }], "label": "Tuned for Composer" },
+        { "when": [{ "toggle": "model_family", "is": ["other"] }], "label": "Tuned for the chosen model" }
+      ],
+      "confidence": "reported",
+      "evidence": [{ "url": "https://cursor.com/docs/agent/prompting" }, { "url": "https://cursor.com/blog/continually-improving-agent-harness" }, { "url": "https://cursor.com/blog/codex-model-harness" }]
+    },
+    {
+      "id": "cloud-wording", "label": "Cloud-agent wording", "kind": "behavior", "channel": "unknown", "cache": "unknown",
+      "when": [{ "toggle": "surface", "is": ["cloud"] }],
+      "purpose": "Cloud agents get stronger wording to act without stopping to ask. Cursor published this as an example from its Codex prompt and does not say whether other models get it.",
+      "confidence": "reported",
+      "evidence": [{ "url": "https://cursor.com/blog/codex-model-harness" }]
+    },
+    {
+      "id": "tools", "label": "Tools (per model)", "kind": "tool_schemas", "channel": "unknown", "cache": "unknown",
+      "purpose": "Definitions of every tool the agent can use: a tool set and edit format matched to the model (patches for OpenAI models, string replacement for Anthropic models), with shell-like names.",
+      "variants": [
+        { "when": [{ "toggle": "model_family", "is": ["anthropic"] }], "label": "Anthropic tool set: string-replacement edits" },
+        { "when": [{ "toggle": "model_family", "is": ["openai"] }], "label": "OpenAI tool set: patch edits" },
+        { "when": [{ "toggle": "model_family", "is": ["composer", "other"] }], "label": "That model's own tool set" }
+      ],
+      "confidence": "reported",
+      "evidence": [{ "url": "https://cursor.com/docs/agent/prompting" }, { "url": "https://cursor.com/blog/continually-improving-agent-harness" }, { "url": "https://cursor.com/blog/agent-sandboxing" }, { "url": "https://cursor.com/blog/codex-model-harness", "note": "A more shell-forward approach: tools renamed toward shell equivalents for all models" }]
+    },
+    {
+      "id": "sandbox-note", "label": "Sandbox limits in the Shell tool", "kind": "safety", "channel": "unknown", "cache": "unknown",
+      "when": [{ "toggle": "sandbox", "is": true }],
+      "purpose": "The Shell tool's description explains the sandbox constraints set in the user's settings.",
+      "confidence": "reported",
+      "evidence": [{ "url": "https://cursor.com/blog/agent-sandboxing" }]
+    },
+    {
+      "id": "rules", "label": "Rules and AGENTS.md", "kind": "project_instructions", "channel": "unknown", "cache": "unknown",
+      "when": [{ "toggle": "rules", "is": true }],
+      "purpose": "Always-apply rules in full, intelligent rules by description, glob rules when matching files are in context; AGENTS.md in the root and subdirectories.",
+      "confidence": "reported",
+      "evidence": [{ "url": "https://cursor.com/docs/rules" }]
+    },
+    {
+      "id": "skills", "label": "Skill descriptions", "kind": "skills", "channel": "unknown", "cache": "unknown",
+      "when": [{ "toggle": "skills", "is": true }],
+      "purpose": "Skill descriptions in the system context; a skill's body is read when it is used.",
+      "confidence": "reported",
+      "evidence": [{ "url": "https://cursor.com/docs/agent/prompting" }, { "url": "https://cursor.com/docs/skills" }]
+    },
+    {
+      "id": "mcp", "label": "MCP instructions and tool names", "kind": "mcp", "channel": "unknown", "cache": "unknown",
+      "when": [{ "toggle": "mcp", "is": true }],
+      "purpose": "Server instructions and tool names only; each tool's description lives in a file the agent reads when it needs it.",
+      "confidence": "reported",
+      "evidence": [{ "url": "https://cursor.com/docs/agent/prompting" }, { "url": "https://cursor.com/blog/dynamic-context-discovery" }]
+    },
+    {
+      "id": "subagents", "label": "Subagent types", "kind": "subagents", "channel": "unknown", "cache": "unknown",
+      "purpose": "Documentation for the subagent types the agent can launch.",
+      "confidence": "reported",
+      "evidence": [{ "url": "https://cursor.com/docs/agent/prompting" }]
+    },
+    {
+      "id": "session", "label": "OS, git status, open files", "kind": "environment", "channel": "unknown", "cache": "unknown",
+      "purpose": "The static session context Cursor still includes: operating system, git status, current and recently viewed files. sessionStart hooks can add more.",
+      "confidence": "reported",
+      "evidence": [{ "url": "https://cursor.com/blog/continually-improving-agent-harness" }, { "url": "https://cursor.com/docs/hooks" }]
+    },
+    {
+      "id": "user-message", "label": "User message and @-context", "kind": "user_input", "channel": "unknown", "cache": "unknown",
+      "purpose": "The request, with anything the user attached: files, folders, terminals, past chats, git diffs, browser state.",
+      "confidence": "reported",
+      "evidence": [{ "url": "https://cursor.com/docs/agent/prompting" }]
+    }
+  ],
+  "turn": [
+    { "id": "steering", "label": "Steering message", "kind": "user_input", "channel": "unknown", "trigger": "The user sends a message while the agent works", "purpose": "Attached to tool results and delivered at the next tool call.", "confidence": "reported", "evidence": [{ "url": "https://cursor.com/docs/agent/overview" }] },
+    { "id": "output-file", "label": "Long output as a file", "kind": "history", "channel": "unknown", "trigger": "Shell or MCP output is long", "purpose": "The output is replaced by a file reference the agent can read or tail.", "confidence": "reported", "evidence": [{ "url": "https://cursor.com/blog/dynamic-context-discovery" }] },
+    { "id": "sandbox-block", "label": "Sandbox failure", "kind": "safety", "channel": "unknown", "trigger": "A sandboxed command is blocked", "purpose": "The Shell result names the constraint that blocked it and, sometimes, suggests escalating.", "confidence": "reported", "evidence": [{ "url": "https://cursor.com/blog/agent-sandboxing" }] },
+    { "id": "auto-review", "label": "Auto-review block", "kind": "safety", "channel": "unknown", "trigger": "The Auto-review classifier blocks a call", "purpose": "The agent receives the classifier's explanation instead of the call's result.", "confidence": "reported", "evidence": [{ "url": "https://cursor.com/blog/agent-autonomy-auto-review" }] },
+    { "id": "model-switch", "label": "Taking-over instructions", "kind": "behavior", "channel": "unknown", "trigger": "The user switches models mid-chat", "purpose": "Tells the new model it is taking over from another and to avoid tools outside its own set.", "confidence": "reported", "evidence": [{ "url": "https://cursor.com/blog/continually-improving-agent-harness" }] },
+    { "id": "self-summary", "label": "Summarize request (Composer)", "kind": "summary", "channel": "unknown", "trigger": "A Composer session reaches its token trigger", "when": [{ "toggle": "model_family", "is": ["composer"] }], "purpose": "A synthetic query asks Composer to summarize its own work; the summary returns with plan state, remaining tasks and a summarization count.", "confidence": "reported", "evidence": [{ "url": "https://cursor.com/blog/self-summarization" }] }
+  ],
+  "compaction": [
+    { "target": "Earlier turns", "fate": "summarized", "detail": "Compressed into summaries of earlier turns, written by the model itself in Composer's case.", "confidence": "reported", "evidence": [{ "url": "https://cursor.com/docs/agent/prompting" }, { "url": "https://cursor.com/blog/self-summarization" }] },
+    { "target": "Latest user request", "fate": "kept", "ref": "user-message", "detail": "Kept word for word after summarizing.", "confidence": "reported", "evidence": [{ "url": "https://cursor.com/docs/cli/changelog", "note": "a 2026 Cursor CLI changelog entry; the URL now redirects to the Grok Build release notes, which do not carry it" }] },
+    { "target": "Full chat history", "fate": "persisted", "detail": "Kept as a file the agent can search, referenced from the summary.", "confidence": "reported", "evidence": [{ "url": "https://cursor.com/blog/dynamic-context-discovery" }] }
+  ]
+}

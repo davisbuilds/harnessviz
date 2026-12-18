@@ -1,0 +1,2 @@
+# Ignore newly published packages for seven days before installation.
+minimumReleaseAge: 10080

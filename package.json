@@ -1,0 +1,30 @@
+{
+  "name": "harnessviz",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "An interactive, source-cited comparison of AI agent harnesses: how they work, where they differ, and how they evolved.",
+  "type": "module",
+  "packageManager": "pnpm@11.29.1",
+  "engines": {
+    "node": ">=24.11",
+    "pnpm": ">=11"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "check": "pnpm typecheck && pnpm test",
+    "verify:evidence": "node scripts/verify-evidence.ts",
+    "film": "node scripts/serve-film.ts",
+    "film:clip": "node scripts/film-clip.ts",
+    "test:browser": "HARNESSVIZ_BROWSER=1 vitest run",
+    "build:prototype-data": "node scripts/build-prototype-data.ts"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "playwright-core": "1.65.2",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2",
+    "zod": "4.6.7"
+  }
+}

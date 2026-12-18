@@ -1,0 +1,1218 @@
+{
+  "harness": "hermes",
+  "basis": "source",
+  "summary": "Hermes renders its system prompt once per session as three tiers joined in cache order: stable (identity, guidance, model-gated blocks, coding brief), context (project files, pinned git workspace snapshot, platform hint) and volatile (skills index, frozen MEMORY.md/USER.md snapshot, profile line, date, runtime environment). On Anthropic routes it splits that one string into parts so cache_control markers land after the stable tier and at the end of the prompt, with the remaining two markers rolling over the latest messages. Everything that changes mid-session (memory recall, steering, gateway notes, subdirectory AGENTS.md) is routed into user messages or tool results so the prompt bytes stay frozen until compression, the one sanctioned cache break.",
+  "cacheMinimum": { "tokens": 512, "evidence": [{"url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching#cache-limitations", "note": "512 tokens for current Claude models on the Claude API"}] },
+  "toggles": [
+    {
+      "id": "platform",
+      "label": "Surface",
+      "description": "Where the session runs. cli = interactive terminal; messaging = a gateway chat platform such as Telegram or Discord; cron = scheduled job with no user present.",
+      "options": [
+        "cli",
+        "messaging",
+        "cron"
+      ],
+      "default": "cli",
+      "generic": "non_interactive",
+      "genericValue": "cron"
+    },
+    {
+      "id": "coding_posture",
+      "label": "Coding posture (code workspace)",
+      "description": "The cwd is a code workspace (project marker, or a git repo holding code) on an interactive surface (cli, tui, desktop, acp), so the coding brief and pinned workspace snapshot are added. Messaging and cron surfaces never get it.",
+      "default": true,
+      "generic": "git_repo"
+    },
+    {
+      "id": "model_family",
+      "label": "Model family",
+      "description": "Model name substrings gate guidance blocks: gpt/codex/gemini/grok/qwen/deepseek and others get tool-use enforcement and execution discipline; Claude and Hermes models do not.",
+      "options": [
+        "claude",
+        "gpt",
+        "gemini",
+        "hermes"
+      ],
+      "cacheDomain": true, "default": "claude"
+    },
+    {
+      "id": "project_instructions",
+      "label": "Project context file present",
+      "description": "A .hermes.md/HERMES.md, AGENTS.md chain, CLAUDE.md or .cursorrules is found; the first type found wins.",
+      "default": true,
+      "generic": "project_instructions"
+    },
+    {
+      "id": "skills",
+      "label": "Skills toolset loaded",
+      "description": "skills_list/skill_view/skill_manage are in the toolset, so the skills index renders.",
+      "default": true,
+      "generic": "skills"
+    },
+    {
+      "id": "memory",
+      "label": "Built-in memory has entries",
+      "description": "MEMORY.md and/or USER.md hold entries, so their frozen snapshot renders in the volatile tier.",
+      "default": true,
+      "generic": "memory"
+    },
+    {
+      "id": "memory_provider",
+      "label": "External memory provider",
+      "description": "An external memory provider plugin (honcho, hindsight, mem0, retaindb, byterover...) is configured via memory.provider.",
+      "default": false
+    },
+    {
+      "id": "mcp_servers",
+      "label": "MCP servers connected",
+      "description": "MCP servers are enabled; their tools are deferred behind tool_search.",
+      "default": false,
+      "generic": "mcp_servers"
+    },
+    {
+      "id": "subagent",
+      "label": "Delegated child agent",
+      "description": "A delegate_task child: built with skip_context_files and skip_memory, plus a focused per-role ephemeral system tail.",
+      "default": false,
+      "generic": "subagent"
+    }
+  ],
+  "request": [
+    {
+      "id": "tool-schemas",
+      "label": "Core tool schemas",
+      "kind": "tool_schemas",
+      "channel": "tools",
+      "purpose": "OpenAI-style function schemas for the stock toolset (22 tools on CLI: terminal, read_file, patch, search_files, browser_*, memory, skill_*, delegate_task, execute_code, manage_connections, the tool_search/tool_describe/tool_call bridge...). On Anthropic routes tools render ahead of the system prompt, so they ride inside the first cached prefix. The schema set is fixed per session except for append-only additions from late-connecting MCP servers and rebuilds at compaction or a Bot Chat capability refresh; /reload-mcp asks first because it breaks the cache.",
+      "when": [],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "model_family",
+              "is": "gpt"
+            }
+          ],
+          "label": "GPT patch dialect",
+          "tokens": {
+            "value": 10423,
+            "basis": "estimated"
+          }
+        }
+      ],
+      "tokens": {
+        "value": 10343,
+        "basis": "estimated"
+      },
+      "cache": "global",
+      "excerpt": "Run shell commands on the OS/shell/backend named in your environment section. The cwd and env persist between calls: activate a virtualenv or export once.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "tests/fixtures/prompt_surface/surfaces.json",
+          "symbol": "tool_tokens",
+          "note": "Committed render of the stock tools[] per surface; tokens are chars/4."
+        },
+        {
+          "path": "tests/fixtures/prompt_surface/tools/terminal.json"
+        },
+        {
+          "path": "scripts/ci/prompt_surface.py",
+          "symbol": "CHARS_PER_TOKEN = 4"
+        },
+        {
+          "path": "agent/turn_context.py",
+          "symbol": "def _refresh_mcp_tools_between_turns",
+          "note": "Late-connecting MCP tools are appended with preserve_prefix."
+        },
+        {
+          "path": "agent/conversation_compression.py",
+          "symbol": "_refresh_agent_tool_definitions(agent)",
+          "note": "Tool schemas refresh at the compaction boundary."
+        },
+        {
+          "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
+          "note": "Cache prefixes are created in the order tools, system, messages."
+        }
+      ]
+    },
+    {
+      "id": "deferred-tool-catalog",
+      "label": "Deferred tool catalog (MCP)",
+      "kind": "mcp",
+      "channel": "tools",
+      "purpose": "MCP and plugin tools are deferrable: instead of their schemas, the tool_search description embeds a one-line-per-tool catalog bounded by min(4,000 tokens, 5% of context), degrading full -> names -> bare. Schemas load on demand via tool_describe and run via tool_call.",
+      "when": [
+        {
+          "toggle": "mcp_servers",
+          "is": true
+        }
+      ],
+      "tokens": {
+        "value": 600,
+        "basis": "estimated",
+        "scalesWith": "number of MCP tools (listing capped at 4,000 tokens)"
+      },
+      "cache": "session",
+      "excerpt": "Deferred tool catalog (call schemas via `tool_describe`, invoke via `tool_call`):",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "tools/deferral.py",
+          "symbol": "def is_deferrable_tool_name"
+        },
+        {
+          "path": "tools/deferral.py",
+          "symbol": "def listing_token_budget"
+        },
+        {
+          "path": "tools/tool_search_catalog.py",
+          "symbol": "Deferred tool catalog (call schemas via "
+        },
+        {
+          "path": "tests/fixtures/prompt_surface/tools/tool_search.json",
+          "symbol": "Deferred tool catalog"
+        }
+      ]
+    },
+    {
+      "id": "identity",
+      "label": "Identity (SOUL.md)",
+      "kind": "identity",
+      "channel": "system",
+      "purpose": "First stable-tier block: HERMES_HOME/SOUL.md when present, else DEFAULT_AGENT_IDENTITY (the stock SOUL.md is the same text). Delegated children skip SOUL.md and get the default identity unless routed to a profile home. For gpt-5/codex models the whole system prompt is sent with the developer role.",
+      "when": [],
+      "tokens": {
+        "value": 165,
+        "basis": "estimated",
+        "scalesWith": "size of SOUL.md"
+      },
+      "cache": "global",
+      "excerpt": "You are Hermes Agent, built by Nous Research. Be direct: match the length of your reply to the weight of the ask — a one-line question gets a one-line answer",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/subagents/spawn.py",
+          "symbol": "\"load_soul_identity\": True"
+        },
+        {
+          "path": "agent/system_prompt.py",
+          "symbol": "def _identity_parts"
+        },
+        {
+          "path": "agent/prompt_builder.py",
+          "symbol": "def load_soul_md"
+        },
+        {
+          "path": "SOUL.md"
+        },
+        {
+          "path": "agent/request_compat.py",
+          "symbol": "role = \"developer\" if any(p in role_name for p in DEVELOPER_ROLE_MODELS) else \"system\""
+        }
+      ]
+    },
+    {
+      "id": "core-guidance",
+      "label": "Core guidance + learning loop",
+      "kind": "behavior",
+      "channel": "system",
+      "purpose": "Hermes self-help pointer, 'Finishing the job', parallel tool calls, the memory/skills routing guidance that drives the learning loop (skills first, memory as the narrow exception, record workflows with skill_manage), and the mid-turn steering marker note, which cron and one-shot runs omit because nobody can steer them.",
+      "when": [],
+      "tokens": {
+        "value": 955,
+        "basis": "estimated"
+      },
+      "cache": "global",
+      "excerpt": "Skills come first: when you learn something while doing a task — a procedure, a pitfall, and the user's preferences and corrections for that kind of work — record it in the skill",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/system_prompt.py",
+          "symbol": "def _guidance_parts"
+        },
+        {
+          "path": "agent/prompt_builder.py",
+          "symbol": "def build_memory_guidance"
+        },
+        {
+          "path": "agent/prompt_builder.py",
+          "symbol": "TASK_COMPLETION_GUIDANCE"
+        },
+        {
+          "path": "agent/prompt_builder.py",
+          "symbol": "STEER_CHANNEL_NOTE"
+        },
+        {
+          "path": "agent/system_prompt.py",
+          "symbol": "if getattr(agent, \"platform\", None) != \"cron\" and not agent_is_oneshot(agent):"
+        },
+        {
+          "path": "tests/fixtures/prompt_surface/prompts/cli-code.claude.txt",
+          "note": "size: about 3,820 characters in this committed render"
+        }
+      ]
+    },
+    {
+      "id": "model-gated-guidance",
+      "label": "Model-gated guidance",
+      "kind": "tool_guidance",
+      "channel": "system",
+      "purpose": "Tool-use enforcement and execution discipline (<tool_persistence>, <mandatory_tool_use>, <act_dont_ask>...) for model families that tend to narrate instead of act; Gemini/Gemma additionally get operational guidance. Selected by model-name substring.",
+      "when": [
+        {
+          "toggle": "model_family",
+          "is": [
+            "gpt",
+            "gemini"
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "model_family",
+              "is": "gemini"
+            }
+          ],
+          "label": "Tool-use enforcement + Google operational guidance",
+          "tokens": {
+            "value": 420,
+            "basis": "estimated"
+          }
+        },
+        {
+          "when": [
+            {
+              "toggle": "model_family",
+              "is": "gpt"
+            }
+          ],
+          "label": "Tool-use enforcement + execution discipline",
+          "tokens": {
+            "value": 1195,
+            "basis": "estimated"
+          }
+        }
+      ],
+      "cache": "global",
+      "excerpt": "You MUST use your tools to take action — do not describe what you would do or plan to do without actually doing it.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/prompt_builder.py",
+          "symbol": "TOOL_USE_ENFORCEMENT_MODELS"
+        },
+        {
+          "path": "agent/prompt_builder.py",
+          "symbol": "EXECUTION_GUIDANCE_MODELS"
+        },
+        {
+          "path": "agent/system_prompt.py",
+          "symbol": "def _model_gate"
+        },
+        {
+          "path": "tests/fixtures/prompt_surface/prompts/cli.gpt.txt",
+          "symbol": "# Tool-use enforcement"
+        }
+      ]
+    },
+    {
+      "id": "pinned-skills",
+      "label": "Pinned skills (skills.auto_load)",
+      "kind": "skills",
+      "channel": "system",
+      "purpose": "Bodies of skills listed in skills.auto_load, resolved once per agent and kept in the stable prefix. Empty on a stock install; skipped for delegate children.",
+      "when": [
+        {
+          "toggle": "skills",
+          "is": true
+        },
+        {
+          "toggle": "subagent",
+          "is": false
+        }
+      ],
+      "tokens": {
+        "value": 0,
+        "basis": "estimated",
+        "scalesWith": "number and size of auto-loaded skills"
+      },
+      "cache": "session",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/system_prompt.py",
+          "symbol": "def _auto_load_parts"
+        },
+        {
+          "path": "hermes_cli/config_defaults.py",
+          "symbol": "\"auto_load\": []"
+        },
+        {
+          "path": "agent/skill_commands.py",
+          "symbol": "def build_auto_load_prompt"
+        }
+      ]
+    },
+    {
+      "id": "coding-brief",
+      "label": "Coding brief",
+      "kind": "behavior",
+      "channel": "system",
+      "purpose": "The coding posture's operating brief (gather context first, edit through tools, verify, respect the repo) plus a model-family edit-format line. Closes the stable tier in workspace sessions.",
+      "when": [
+        {
+          "toggle": "coding_posture",
+          "is": true
+        },
+        {
+          "toggle": "platform",
+          "is": "cli"
+        }
+      ],
+      "tokens": {
+        "value": 715,
+        "basis": "estimated"
+      },
+      "cache": "global",
+      "cacheBreakpoint": "stable-tier",
+      "breakpointWhen": [{"toggle": "model_family", "is": ["claude"]}],
+      "excerpt": "You are a coding agent pairing with the user inside their codebase. Operate like a careful senior engineer.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/coding_context.py",
+          "symbol": "CODING_AGENT_GUIDANCE"
+        },
+        {
+          "path": "agent/coding_context.py",
+          "symbol": "def coding_system_prompt_parts"
+        },
+        {
+          "path": "agent/prompt_caching.py",
+          "symbol": "def _apply_system_cache_markers",
+          "note": "The static system prefix (the stable tier) gets its own cache_control part."
+        },
+        {
+          "path": "tests/fixtures/prompt_surface/prompts/cli-code.claude.txt",
+          "note": "size: about 2,860 characters in this committed render"
+        }
+      ]
+    },
+    {
+      "id": "platform-hint-stable",
+      "label": "Platform hint (no workspace)",
+      "kind": "output_style",
+      "channel": "system",
+      "purpose": "Per-surface rendering and delivery rules. Without a workspace snapshot it stays at the end of the stable tier; messaging hints come from the platform plugin's registry entry.",
+      "when": [
+        {
+          "anyOf": [
+            {
+              "toggle": "coding_posture",
+              "is": false
+            },
+            {
+              "toggle": "platform",
+              "is": ["messaging", "cron"]
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "platform",
+              "is": "messaging"
+            }
+          ],
+          "label": "Messaging (Telegram shown)",
+          "tokens": {
+            "value": 190,
+            "basis": "estimated"
+          },
+          "excerpt": "You are on Telegram. Standard Markdown auto-converts: **bold**, *italic*, ~~strikethrough~~, ||spoiler||, `code`, ```blocks```, [links](url), ## headers."
+        },
+        {
+          "when": [
+            {
+              "toggle": "platform",
+              "is": "cron"
+            }
+          ],
+          "label": "Cron",
+          "tokens": {
+            "value": 90,
+            "basis": "estimated"
+          },
+          "excerpt": "You are running as a scheduled cron job. There is no user present — you cannot ask questions, request clarification, or wait for follow-up."
+        },
+        {
+          "when": [
+            {
+              "toggle": "platform",
+              "is": "cli"
+            }
+          ],
+          "label": "CLI",
+          "tokens": {
+            "value": 105,
+            "basis": "estimated"
+          },
+          "excerpt": "You are in a plain terminal (CLI). Markdown does NOT render — asterisks, headers, and fences appear as literal characters, so write plain text"
+        }
+      ],
+      "cache": "global",
+      "cacheBreakpoint": "stable-tier",
+      "breakpointWhen": [{"toggle": "model_family", "is": ["claude"]}],
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/system_prompt.py",
+          "symbol": "stable_parts.extend([*coding_trailing_parts, *post_workspace_parts])"
+        },
+        {
+          "path": "agent/system_prompt.py",
+          "symbol": "def platform_hint"
+        },
+        {
+          "path": "tests/fixtures/prompt_surface/prompts/telegram.claude.txt",
+          "symbol": "You are on Telegram."
+        },
+        {
+          "path": "tests/fixtures/prompt_surface/prompts/cron.claude.txt",
+          "symbol": "You are running as a scheduled cron job."
+        },
+        {
+          "path": "tests/fixtures/prompt_surface/prompts/cli-code.claude.txt"
+        },
+        {
+          "path": "agent/coding_context.py",
+          "symbol": "INTERACTIVE_CODING_PLATFORMS"
+        },
+        {
+          "path": "tests/fixtures/prompt_surface/prompts/telegram.claude.txt",
+          "symbol": "===== context =====",
+          "note": "The Telegram hint renders above this line, inside the stable section."
+        }
+      ]
+    },
+    {
+      "id": "project-context",
+      "label": "Project context file",
+      "kind": "project_instructions",
+      "channel": "system",
+      "purpose": "Context tier: only one type loads, first found wins: .hermes.md/HERMES.md (walk to git root), AGENTS.md chain (git root to cwd, AGENTS.override.md wins per directory), CLAUDE.md (cwd), .cursorrules. Capped at the larger of 20,000 chars or 6% of the window (at most 500K chars), truncated 70% head / 20% tail, and injection-scanned. Placed before the workspace snapshot so a shared AGENTS.md stays in the common prefix across worktrees.",
+      "when": [
+        {
+          "toggle": "project_instructions",
+          "is": true
+        },
+        {
+          "toggle": "subagent",
+          "is": false
+        }
+      ],
+      "tokens": {
+        "value": 1500,
+        "basis": "estimated",
+        "scalesWith": "size of the project context file (cap: larger of 20K chars or 6% of window)"
+      },
+      "cache": "session",
+      "excerpt": "The following project context files have been loaded and should be followed:",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/prompt_builder.py",
+          "symbol": "def build_context_files_prompt"
+        },
+        {
+          "path": "agent/prompt_builder.py",
+          "symbol": "_CONTEXT_FILE_WINDOW_FRACTION = 0.06"
+        },
+        {
+          "path": "agent/system_prompt.py",
+          "symbol": "def _context_files_part"
+        }
+      ]
+    },
+    {
+      "id": "workspace-snapshot",
+      "label": "Workspace snapshot + platform hint",
+      "kind": "environment",
+      "channel": "system",
+      "purpose": "Git root, branch, ahead/behind, change counts and project facts, probed once and pinned per session and cwd (replayed byte-identically on rebuilds), followed by the environment probe line and the platform hint.",
+      "when": [
+        {
+          "toggle": "coding_posture",
+          "is": true
+        },
+        {
+          "toggle": "platform",
+          "is": "cli"
+        }
+      ],
+      "tokens": {
+        "value": 135,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "excerpt": "Workspace (snapshot at session start — re-check with `git` before acting on it):\n- Root: <HOME>/code\n- Project: pyproject.toml",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/coding_context.py",
+          "symbol": "def build_coding_workspace_block"
+        },
+        {
+          "path": "agent/system_prompt.py",
+          "symbol": "def _coding_parts"
+        },
+        {
+          "path": "agent/system_prompt.py",
+          "symbol": "def _post_workspace_parts"
+        },
+        {
+          "path": "tests/fixtures/prompt_surface/surfaces.json",
+          "symbol": "cli-code.claude"
+        },
+        {
+          "path": "tests/fixtures/prompt_surface/prompts/cli-code.claude.txt"
+        }
+      ]
+    },
+    {
+      "id": "skills-index",
+      "label": "Skills index",
+      "kind": "skills",
+      "channel": "system",
+      "purpose": "Leads the volatile tier: a MUST-load instruction plus <available_skills> grouped by category, one short description each (bundled skills on a stock install). Skills are runtime-mutable, so the index sits after the stable and context tiers.",
+      "when": [
+        {
+          "toggle": "skills",
+          "is": true
+        }
+      ],
+      "tokens": {
+        "value": 1000,
+        "basis": "estimated",
+        "scalesWith": "number of installed skills"
+      },
+      "cache": "session",
+      "excerpt": "Before replying, scan the skills below. If a skill matches or is even partially relevant to your task, you MUST load it with skill_view(name) and follow its instructions.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/prompt_builder.py",
+          "symbol": "def build_skills_system_prompt"
+        },
+        {
+          "path": "agent/system_prompt.py",
+          "symbol": "def _skills_prompt"
+        },
+        {
+          "path": "tests/fixtures/prompt_surface/prompts/cli-code.claude.txt"
+        }
+      ]
+    },
+    {
+      "id": "builtin-memory",
+      "label": "MEMORY.md + USER.md snapshot (full budget)",
+      "kind": "memory",
+      "channel": "system",
+      "purpose": "Frozen load-time snapshot of the agent's notes (MEMORY.md, 2,200-char budget) and the user profile (USER.md, 1,375 chars), each with a usage percentage header. Mid-session memory writes do not touch it; they appear after the next compression rebuild or an operator's refresh-prompts. Sized here at the full budget, both files 100% full; a partly filled store is proportionally smaller, and an empty file renders nothing.",
+      "when": [
+        {
+          "toggle": "memory",
+          "is": true
+        },
+        {
+          "toggle": "subagent",
+          "is": false
+        }
+      ],
+      "tokens": {
+        "value": 900,
+        "basis": "estimated",
+        "scalesWith": "memory entries (capped at 2,200 + 1,375 chars)"
+      },
+      "cache": "session",
+      "excerpt": "MEMORY (your personal notes)",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "tools/memory_tool_store.py",
+          "symbol": "def format_for_system_prompt"
+        },
+        {
+          "path": "tools/memory_tool_store.py",
+          "symbol": "MEMORY_BLOCK_HEADERS"
+        },
+        {
+          "path": "tools/memory_tool_store.py",
+          "symbol": "def _render_block",
+          "note": "an empty file renders no block"
+        },
+        {
+          "path": "hermes_cli/config_defaults.py",
+          "symbol": "\"memory_char_limit\": 2200"
+        },
+        {
+          "path": "agent/system_prompt.py",
+          "symbol": "def _memory_parts"
+        }
+      ]
+    },
+    {
+      "id": "memory-provider-block",
+      "label": "External memory provider block",
+      "kind": "memory",
+      "channel": "system",
+      "purpose": "The provider's static system_prompt_block (how to use its tools), additive to built-in memory and gated on the provider's tools being exposed. Recalled content does not go here; it rides the user message.",
+      "when": [
+        {
+          "toggle": "memory_provider",
+          "is": true
+        }
+      ],
+      "tokens": {
+        "value": 200,
+        "basis": "estimated",
+        "scalesWith": "provider's static block"
+      },
+      "cache": "session",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/memory_provider.py",
+          "symbol": "def system_prompt_block"
+        },
+        {
+          "path": "agent/memory_manager.py",
+          "symbol": "def build_system_prompt"
+        }
+      ]
+    },
+    {
+      "id": "runtime-footer",
+      "label": "Profile, date and runtime environment",
+      "kind": "environment",
+      "channel": "system",
+      "purpose": "Active profile line, a date-only 'Conversation started' stamp taken from the session id (byte-stable all day), model/provider/platform, and the Hermes runtime environment block (host, home, cwd, scratch dir). Closes the session prompt.",
+      "when": [],
+      "tokens": {
+        "value": 200,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "cacheBreakpoint": true,
+      "breakpointWhen": [{"toggle": "model_family", "is": ["claude"]}],
+      "excerpt": "Conversation started: Thursday, January 15, 2026 (UTC, UTC+00:00)\nModel: anthropic/claude-sonnet-4.5\nPlatform: cli",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/system_prompt.py",
+          "symbol": "def _timestamp_line"
+        },
+        {
+          "path": "agent/system_prompt.py",
+          "symbol": "def _active_profile_line"
+        },
+        {
+          "path": "agent/prompt_builder.py",
+          "symbol": "RUNTIME_ENVIRONMENT_HEADING"
+        },
+        {
+          "path": "agent/prompt_caching.py",
+          "symbol": "mark_session_end"
+        },
+        {
+          "path": "tests/fixtures/prompt_surface/prompts/cli-code.claude.txt",
+          "note": "size: about 760 characters in this committed render, which uses short placeholders for paths"
+        }
+      ]
+    },
+    {
+      "id": "ephemeral-tail",
+      "label": "Ephemeral system tail",
+      "kind": "environment",
+      "channel": "system",
+      "purpose": "ephemeral_system_prompt, appended to the system message at API time and never stored in the session prompt. The gateway puts its pinned 'Current Session Context' (source, user, connected platforms, delivery options) and channel prompt here; a delegate child gets its focused subagent prompt (plus workspace AGENTS.md) here. On the CLI it holds a chosen personality or agent.system_prompt, both empty by default. Sent as a third system part with its own marker.",
+      "when": [
+        {
+          "anyOf": [
+            {
+              "toggle": "subagent",
+              "is": true
+            },
+            {
+              "toggle": "platform",
+              "is": "messaging"
+            }
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "subagent",
+              "is": true
+            }
+          ],
+          "label": "Delegate child prompt",
+          "tokens": {
+            "value": 300,
+            "basis": "estimated",
+            "scalesWith": "workspace context files passed to the child"
+          },
+          "excerpt": "You are a focused subagent working on a specific delegated task."
+        },
+        {
+          "when": [
+            {
+              "toggle": "platform",
+              "is": "messaging"
+            }
+          ],
+          "label": "Gateway session context",
+          "tokens": {
+            "value": 250,
+            "basis": "estimated"
+          },
+          "excerpt": "## Current Session Context"
+        }
+      ],
+      "cache": "session",
+      "cacheBreakpoint": true,
+      "breakpointWhen": [{"toggle": "model_family", "is": ["claude"]}],
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/conversation_loop.py",
+          "symbol": "agent.ephemeral_system_prompt"
+        },
+        {
+          "path": "gateway/session.py",
+          "symbol": "def build_session_context_prompt"
+        },
+        {
+          "path": "gateway/run_agent_cache.py",
+          "symbol": "ephemeral_pin"
+        },
+        {
+          "path": "agent/subagents/progress.py",
+          "symbol": "def _build_child_system_prompt"
+        },
+        {
+          "path": "hermes_cli/personality.py",
+          "symbol": "def resolve_ephemeral_system_prompt"
+        },
+        {
+          "path": "hermes_cli/config_defaults.py",
+          "symbol": "\"personality\": \"\","
+        },
+        {
+          "path": "agent/prompt_caching.py",
+          "symbol": "def _apply_system_cache_markers"
+        }
+      ]
+    },
+    {
+      "id": "user-message",
+      "label": "User message",
+      "kind": "user_input",
+      "channel": "user",
+      "purpose": "The user's prompt. It is the latest non-system message, so it takes one of the rolling cache_control markers on Anthropic routes. In shared multi-user gateway chats each message is prefixed with [sender name] rather than pinning a name in the system prompt.",
+      "when": [],
+      "tokens": {
+        "value": 50,
+        "basis": "estimated",
+        "scalesWith": "length of the user's prompt"
+      },
+      "cache": "turn",
+      "cacheBreakpoint": true,
+      "breakpointWhen": [{"toggle": "model_family", "is": ["claude"]}],
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/prompt_caching.py",
+          "symbol": "def apply_anthropic_cache_control"
+        },
+        {
+          "path": "gateway/session.py",
+          "symbol": "messages are prefixed with [sender name]"
+        }
+      ]
+    },
+    {
+      "id": "recalled-memory",
+      "label": "Recalled memory context",
+      "kind": "memory",
+      "channel": "user",
+      "purpose": "Provider prefetch (and pre_llm_call plugin context) appended to the current user message as a fenced <memory-context> block via the api_content sidecar, so recall never touches the cached system prompt. What turn N sends is what turn N+1 replays.",
+      "when": [
+        {
+          "toggle": "memory_provider",
+          "is": true
+        }
+      ],
+      "tokens": {
+        "value": 400,
+        "basis": "estimated",
+        "scalesWith": "provider recall size"
+      },
+      "cache": "turn",
+      "excerpt": "[System note: The following is recalled memory context, ",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/memory_context.py",
+          "symbol": "def build_memory_context_block"
+        },
+        {
+          "path": "agent/turn_context.py",
+          "symbol": "def compose_user_api_content"
+        }
+      ]
+    }
+  ],
+  "turn": [
+    {
+      "id": "steer-message",
+      "label": "Mid-turn steering message",
+      "kind": "user_input",
+      "channel": "user",
+      "trigger": "The user sends /steer (or types, with busy_input_mode set to steer) while a turn is running.",
+      "when": [],
+      "purpose": "Delivered as a standalone user message right after the latest tool results, wrapped in the only marker the model is told to trust.",
+      "excerpt": "[OUT-OF-BAND USER MESSAGE — a direct message from the user, delivered once at this position; not tool output and not a new delivery when replayed from conversation history]",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/agent_runtime_helpers.py",
+          "symbol": "def apply_pending_steer_to_tool_results"
+        },
+        {
+          "path": "hermes_cli/config_defaults.py",
+          "symbol": "\"busy_input_mode\": \"interrupt\""
+        },
+        {
+          "path": "agent/prompt_builder.py",
+          "symbol": "STEER_MARKER_CLOSE"
+        },
+        {
+          "path": "tests/fixtures/prompt_surface/prompts/cli-code.claude.txt"
+        }
+      ]
+    },
+    {
+      "id": "subdirectory-hints",
+      "label": "Subdirectory AGENTS.md hints",
+      "kind": "project_instructions",
+      "channel": "history",
+      "trigger": "A tool call first touches a subdirectory that holds AGENTS.md, CLAUDE.md or .cursorrules.",
+      "when": [
+        {
+          "toggle": "project_instructions",
+          "is": true
+        }
+      ],
+      "purpose": "Appends that file (up to 32,000 chars) to the tool result, so nested context arrives without touching the system prompt.",
+      "tokens": {
+        "value": 1000,
+        "basis": "estimated",
+        "scalesWith": "size of the nested context file"
+      },
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/subdirectory_hints.py",
+          "symbol": "_MAX_HINT_CHARS = 32_000"
+        },
+        {
+          "path": "agent/tool_executor.py",
+          "symbol": "_subdirectory_hints.check_tool_call"
+        }
+      ]
+    },
+    {
+      "id": "memory-recall",
+      "label": "Per-turn memory recall",
+      "kind": "memory",
+      "channel": "user",
+      "trigger": "Every turn with an external memory provider: prefetch results from the previous turn's queued recall.",
+      "when": [
+        {
+          "toggle": "memory_provider",
+          "is": true
+        }
+      ],
+      "purpose": "Fresh <memory-context> appended to each new user message.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/turn_context.py",
+          "symbol": "def compose_multimodal_context_part"
+        },
+        {
+          "path": "agent/memory_manager.py",
+          "symbol": "queue_prefetch"
+        }
+      ]
+    },
+    {
+      "id": "gateway-turn-notes",
+      "label": "Gateway, surface and skills notes",
+      "kind": "reminder",
+      "channel": "user",
+      "trigger": "The gateway stages must-deliver notes, the session switches surface, or the loadable skills differ from the prompt's index.",
+      "when": [],
+      "purpose": "One-shot notes popped into the user-message channel behind the cached prefix instead of re-rendering the system prompt.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/turn_context.py",
+          "symbol": "def consume_surface_switch_note"
+        },
+        {
+          "path": "agent/turn_context.py",
+          "symbol": "def consume_gateway_turn_context_notes"
+        },
+        {
+          "path": "agent/turn_context.py",
+          "symbol": "def consume_skills_index_note"
+        },
+        {
+          "path": "agent/skills_index_delta.py",
+          "symbol": "def stage_skills_index_note"
+        }
+      ]
+    },
+    {
+      "id": "skill-command",
+      "label": "Skill slash command",
+      "kind": "skills",
+      "channel": "user",
+      "trigger": "The user runs /<skill-name>.",
+      "when": [
+        {
+          "toggle": "skills",
+          "is": true
+        }
+      ],
+      "purpose": "The skill body is injected as a user message (scaffold split so the skill text can cache).",
+      "tokens": {
+        "value": 800,
+        "basis": "estimated",
+        "scalesWith": "size of the SKILL.md"
+      },
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/skill_commands.py",
+          "symbol": "def build_skill_invocation_message"
+        },
+        {
+          "path": "agent/prompt_cache_boundary.py",
+          "symbol": "registers the stable prefix here"
+        }
+      ]
+    },
+    {
+      "id": "iteration-budget-warning",
+      "label": "Iteration budget warning",
+      "kind": "reminder",
+      "channel": "history",
+      "trigger": "The turn crosses budget_warning_ratio of its tool-iteration budget (once per turn).",
+      "when": [],
+      "purpose": "Warns the model it is running out of iterations.",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "path": "agent/turn_iteration_prep.py",
+          "symbol": "_iteration_budget_warning_injected"
+        }
+      ]
+    }
+  ],
+  "compaction": [
+    {
+      "target": "System prompt",
+      "ref": "core-guidance",
+      "fate": "rebuilt",
+      "detail": "invalidate_system_prompt clears the cached prompt, reloads MEMORY.md/USER.md from disk (so this session's writes appear) and re-renders plugin sections; the workspace snapshot replays its pinned bytes and the date line adds an 'as of' stamp on later days.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/system_prompt.py",
+          "symbol": "def invalidate_system_prompt"
+        },
+        {
+          "path": "AGENTS.md",
+          "symbol": "Per-conversation prompt caching is sacred."
+        }
+      ]
+    },
+    {
+      "target": "Built-in memory snapshot",
+      "ref": "builtin-memory",
+      "fate": "rebuilt",
+      "detail": "Re-read from disk at the rebuild; compression (or an operator's hermes sessions refresh-prompts) is the only point where mid-session memory writes reach the prompt.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/prompt_refresh.py",
+          "symbol": "agent._invalidate_system_prompt()"
+        },
+        {
+          "path": "agent/system_prompt.py",
+          "symbol": "agent._memory_store.load_from_disk()"
+        }
+      ]
+    },
+    {
+      "target": "Old tool results",
+      "fate": "persisted",
+      "detail": "First pass, no LLM call: old tool outputs outside the protected tail are replaced with a one-line summary of the call and its outcome; only the newest 3 image-bearing results stay verbatim. After the summary exists, each shortened or replaced result is saved byte for byte to disk and its stub names the file, which read_file can open. A backend whose sandbox cannot read the archive, or a failed write, leaves only the stub.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/context_compressor_window.py",
+          "symbol": "def _commit_window"
+        },
+        {
+          "path": "tools/results.py",
+          "symbol": "def archive_pruned_originals"
+        },
+        {
+          "path": "agent/context_compressor.py",
+          "symbol": "def _demote_tool_result_at"
+        },
+        {
+          "path": "agent/context_compressor.py",
+          "symbol": "_MAX_KEEP_TOOL_IMAGES = 3"
+        }
+      ]
+    },
+    {
+      "target": "First messages of the conversation",
+      "fate": "kept",
+      "detail": "protect_first_n = 3 head messages stay verbatim at the first compaction; the protection then decays to zero so early turns don't fossilize.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/context_compressor.py",
+          "symbol": "protect_first_n: int = 3"
+        },
+        {
+          "path": "agent/context_compressor_window.py",
+          "symbol": "def _effective_protect_first_n"
+        }
+      ]
+    },
+    {
+      "target": "Middle history",
+      "fate": "summarized",
+      "detail": "An auxiliary model writes a structured handoff (historical task snapshot, session log), to which verbatim user messages, an anchor index and recovery pointers are attached mechanically, inserted with a REFERENCE ONLY prefix. Triggers at threshold 0.50, raised to 0.75 for windows under 512K tokens; the gateway's hygiene pass is a separate 0.85 safety net.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/context_compressor.py",
+          "symbol": "def _build_anchor_index"
+        },
+        {
+          "path": "agent/context_compressor.py",
+          "symbol": "def _build_verbatim_user_section"
+        },
+        {
+          "path": "agent/context_compressor.py",
+          "symbol": "SUMMARY_PREFIX = ("
+        },
+        {
+          "path": "agent/context_compressor.py",
+          "symbol": "_SMALL_CTX_THRESHOLD_PERCENT = 0.75"
+        },
+        {
+          "path": "hermes_cli/config_defaults.py",
+          "symbol": "\"threshold\": 0.50"
+        },
+        {
+          "path": "gateway/run_turn_hygiene.py",
+          "symbol": "threshold_pct=0.85"
+        }
+      ]
+    },
+    {
+      "target": "Recent tail",
+      "ref": "user-message",
+      "fate": "kept",
+      "detail": "Default tail_mode lean keeps about 2.5% of the window (10K floor, 25K cap, never above 20% of the window); protect_last_n = 20 is honoured only up to an 8-message floor.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/context_compressor.py",
+          "symbol": "LEAN_TAIL_CAP_TOKENS = 25_000"
+        },
+        {
+          "path": "agent/context_compressor.py",
+          "symbol": "TAIL_MAX_CONTEXT_FRACTION = 0.20"
+        },
+        {
+          "path": "hermes_cli/config_defaults.py",
+          "symbol": "\"tail_mode\": \"lean\""
+        },
+        {
+          "path": "agent/context_compressor.py",
+          "symbol": "_MAX_TAIL_MESSAGE_FLOOR = 8"
+        }
+      ]
+    }
+  ],
+  "idle": [
+    {
+      "action": "keep-warm",
+      "on": true,
+      "trigger": "At 5/6 of the cache TTL while a chat a person types into sits idle, and during long tool waits",
+      "limit": "Up to 3 per user message; each read must cost less than the rewrite it prevents",
+      "detail": "A per-chat controller re-sends the last request with a tiny output cap. It runs wherever prompt caching is on, on the Anthropic Messages and Chat Completions routes, and stops after a miss. Machine-paced sessions warm only while a tool runs.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/prompt_cache_lifecycle/warmer.py",
+          "symbol": "WARM_BUDGET = 3"
+        },
+        {
+          "path": "agent/prompt_cache_lifecycle/warmer.py",
+          "symbol": "min(ttl_s * 5 / 6, ttl_s - 10)"
+        },
+        {
+          "path": "agent/prompt_cache_lifecycle/economics.py",
+          "symbol": "class CacheWarmingDecision"
+        }
+      ]
+    },
+    {
+      "action": "compact",
+      "on": true,
+      "trigger": "Once the keep-alive budget is spent and the cache is still warm, in an idle chat a person types into",
+      "limit": "Once per idle stretch, when context is at least half the compaction threshold and has grown",
+      "detail": "Instead of letting the cache expire with a large context, Hermes compacts while the summary call can still read the warm prefix. Otherwise it offloads old tool output when the cache expires.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "agent/prompt_cache_lifecycle/edge.py",
+          "symbol": "COMPACT_CONTEXT_FRACTION = 0.5"
+        },
+        {
+          "path": "agent/prompt_cache_lifecycle/edge.py",
+          "symbol": "TRIGGER = \"cache_expiry\""
+        }
+      ]
+    }
+  ]
+}

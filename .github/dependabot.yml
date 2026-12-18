@@ -1,0 +1,20 @@
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # Match the seven-day install quarantine in pnpm-workspace.yaml.
+    # Installs quarantine releases for 7 days. Wait one extra day so lock
+    # refreshes do not race the install cutoff. Security fixes need vetting.
+    cooldown:
+      default-days: 8
+    groups:
+      minor-and-patch:
+        applies-to: version-updates
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

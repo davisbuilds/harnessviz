@@ -1,0 +1,1036 @@
+{
+  "harness": "t3code",
+  "basis": "source",
+  "summary": "T3 Code composes requests rather than assembling one: the delegate (Codex, Claude Code, OpenCode, Pi or an ACP agent) builds the real request, and T3 contributes about 0.5-3k tokens through whatever slot each delegate offers. That means a system-prompt append for Claude, additionalContext developer entries for Codex, a named section for Pi, and prompt text for ACP, plus its own MCP toolkit and any MCP servers the user lists in T3. Its distinctive move is the provider switch: instead of an LLM summary it hands the new delegate up to 16k tokens of verbatim prior messages, injected natively into Codex or prepended inline elsewhere, with omitted items recoverable through t3_thread_read. T3 sets no cache breakpoints of its own.",
+  "toggles": [
+    {
+      "id": "provider",
+      "label": "Delegate harness",
+      "description": "The agent runtime this thread runs on. T3 has no loop of its own: codex = Codex app-server (the default driver), claude = Claude Agent SDK, opencode = OpenCode 2.x server, pi = Pi over RPC, acp = an ACP agent (Kiro, fx, Antigravity, ACP Registry agents). Cursor, which T3 now labels Grok Build, has its own driver on the Cursor SDK and, like Muse, is not modeled here.",
+      "options": [
+        "codex",
+        "claude",
+        "opencode",
+        "pi",
+        "acp"
+      ],
+      "cacheDomain": true,
+      "default": "codex"
+    },
+    {
+      "id": "t3_mcp",
+      "label": "T3 MCP server attached",
+      "description": "The thread has T3's own MCP server (orchestration, PR, preview, device, secret tools), registered with a per-thread bearer token. Normal for app threads. Without it, T3 sends almost no instructions of its own.",
+      "default": true
+    },
+    {
+      "id": "device_tools",
+      "label": "Device tools available",
+      "description": "The session holds the device capability (iOS Simulator or Android Emulator, local or on an SSH device host), so device guidance is added.",
+      "default": false
+    },
+    {
+      "id": "plan_mode",
+      "label": "Plan interaction mode",
+      "description": "T3's Plan mode. Claude and Codex get their own native plan mode (permissionMode plan, collaborationMode plan); ACP agents get T3's plan text in the prompt.",
+      "default": false,
+      "generic": "plan_mode"
+    },
+    {
+      "id": "provider_switch",
+      "label": "Switched provider mid-thread",
+      "description": "This is the first turn on this delegate after the app thread ran on another provider or model, so T3 hands over prior context.",
+      "default": false
+    },
+    {
+      "id": "subagent",
+      "label": "Delegated child thread",
+      "description": "The thread was created by another agent's delegate_task call: it starts from the task alone, with no parent history.",
+      "default": false,
+      "generic": "subagent"
+    }
+  ],
+  "request": [
+    {
+      "id": "delegate-prompt",
+      "label": "Codex's own prompt and tools (opaque)",
+      "kind": "identity",
+      "channel": "system",
+      "purpose": "Everything the delegate assembles natively: base prompt, tool schemas, AGENTS.md or CLAUDE.md, skills, memory, environment. T3 never replaces it (Claude runs the claude_code preset, Codex keeps its config, Pi keeps its extensions). See the delegate's own anatomy for its blocks.",
+      "when": [],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "provider",
+              "is": "claude"
+            }
+          ],
+          "label": "Claude Code's own prompt, tools, CLAUDE.md (opaque)",
+          "tokens": {
+            "value": 20000,
+            "basis": "estimated",
+            "scalesWith": "Claude Code's own assembly; see its anatomy"
+          }
+        },
+        {
+          "when": [
+            {
+              "toggle": "provider",
+              "is": "opencode"
+            }
+          ],
+          "label": "OpenCode's own prompt and tools (opaque)",
+          "tokens": {
+            "value": 8000,
+            "basis": "estimated",
+            "scalesWith": "OpenCode's own assembly"
+          }
+        },
+        {
+          "when": [
+            {
+              "toggle": "provider",
+              "is": "pi"
+            }
+          ],
+          "label": "Pi's own prompt and four tools (opaque)",
+          "tokens": {
+            "value": 1400,
+            "basis": "estimated",
+            "scalesWith": "Pi's own assembly; see its anatomy"
+          }
+        },
+        {
+          "when": [
+            {
+              "toggle": "provider",
+              "is": "acp"
+            }
+          ],
+          "label": "The ACP agent's own prompt and tools (opaque)",
+          "tokens": {
+            "value": 8000,
+            "basis": "estimated",
+            "scalesWith": "the ACP agent's own assembly"
+          }
+        }
+      ],
+      "tokens": {
+        "value": 10000,
+        "basis": "estimated",
+        "scalesWith": "Codex's own assembly; see its anatomy"
+      },
+      "cache": "global",
+      "excerpt": "preset: \"claude_code\" as const,",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
+          "symbol": "preset: \"claude_code\" as const"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts",
+          "symbol": "Override only T3's servers so launch-argument MCP servers survive;"
+        },
+        {
+          "path": "packages/provider-pi/src/server/mcpExtensionSource.ts",
+          "symbol": "A full prompt override bypasses Pi's later section rendering."
+        }
+      ]
+    },
+    {
+      "id": "runtime-info",
+      "label": "<runtime_info> + PR linking",
+      "kind": "environment",
+      "channel": "system",
+      "purpose": "Tells the agent it runs inside T3 Code (and, for OpenCode, on which model), to link cited files by absolute path for T3's file viewer, and how to link and watch pull requests. Claude gets it through systemPrompt.append, OpenCode as a session instructions entry. Codex and ACP get the same text elsewhere. A multi-folder project adds its folder list, and opt-in agent feedback adds one line.",
+      "when": [
+        {
+          "toggle": "provider",
+          "is": [
+            "claude",
+            "opencode"
+          ]
+        }
+      ],
+      "tokens": {
+        "value": 420,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "excerpt": "<runtime_info>In case you're asked: you are running in T3 Code through the ${harness} harness${modelInfo}${effortInfo}. No need to mention this otherwise.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/provider-core/src/server/runtimeInstructions.ts",
+          "symbol": "export function buildRuntimeInstructions"
+        },
+        {
+          "path": "packages/provider-core/src/server/runtimeInstructions.ts",
+          "symbol": "PULL_REQUEST_LINKING_INSTRUCTIONS"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
+          "symbol": "harness: \"Claude Code\","
+        },
+        {
+          "path": "packages/provider-opencode/src/server/v2/adapter.ts",
+          "symbol": "INSTRUCTIONS_KEY"
+        }
+      ]
+    },
+    {
+      "id": "orchestration-system",
+      "label": "T3 orchestration rules",
+      "kind": "subagents",
+      "channel": "system",
+      "purpose": "When to use a native subagent versus delegate_task, never to poll, how to make threads and worktrees, request_secret, MCP server changes, and visual replies. It is split into sections under 4,000 bytes because Codex truncates larger entries. Claude adds background-wait and send_to_user rules. Pi gets it as a named t3_code_orchestration section, set in before_agent_start through Pi's own sections mechanism.",
+      "when": [
+        {
+          "toggle": "t3_mcp",
+          "is": true
+        },
+        {
+          "toggle": "provider",
+          "is": [
+            "claude",
+            "opencode",
+            "pi"
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "provider",
+              "is": "pi"
+            }
+          ],
+          "label": "Pi section t3_code_orchestration (+ PR linking)",
+          "tokens": {
+            "value": 1405,
+            "basis": "estimated"
+          },
+          "excerpt": "sections.t3_code_orchestration = instructions;"
+        },
+        {
+          "when": [
+            {
+              "toggle": "provider",
+              "is": "claude"
+            }
+          ],
+          "label": "Claude: + background wait and send_to_user",
+          "tokens": {
+            "value": 1260,
+            "basis": "estimated"
+          },
+          "excerpt": "Text you write before a tool call may reach the user only as a one-line summary."
+        }
+      ],
+      "tokens": {
+        "value": 1135,
+        "basis": "estimated"
+      },
+      "cache": "global",
+      "excerpt": "Ordinary coding tasks need no T3 tools.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/provider-core/src/server/orchestrationInstructions.ts",
+          "symbol": "export const t3CodeOrchestrationSections"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
+          "symbol": "CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
+          "symbol": "CLAUDE_SEND_TO_USER_INSTRUCTIONS"
+        },
+        {
+          "path": "packages/provider-opencode/src/server/v2/adapter.ts",
+          "symbol": "t3OrchestrationSystemPrompt("
+        },
+        {
+          "path": "packages/provider-pi/src/server/mcpExtensionSource.ts",
+          "symbol": "sections.t3_code_orchestration = instructions;"
+        }
+      ]
+    },
+    {
+      "id": "device-system",
+      "label": "T3 device rules",
+      "kind": "tool_guidance",
+      "channel": "system",
+      "purpose": "Drive simulators and emulators through device_list, device_open (and the agent-device command it returns) and device_screenshot, never simctl, idb or adb for that interaction (simctl and adb stay fine for builds, installs and logs). Claude's copy adds the ToolSearch line that loads the deferred device tools.",
+      "when": [
+        {
+          "toggle": "t3_mcp",
+          "is": true
+        },
+        {
+          "toggle": "device_tools",
+          "is": true
+        },
+        {
+          "toggle": "provider",
+          "is": [
+            "claude",
+            "opencode"
+          ]
+        }
+      ],
+      "tokens": {
+        "value": 430,
+        "basis": "estimated"
+      },
+      "cache": "global",
+      "excerpt": "For an iOS Simulator or Android Emulator (local or SSH host like a remote Mac), use device tools so the user can watch in the Device panel.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/provider-core/src/server/orchestrationInstructions.ts",
+          "symbol": "T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH"
+        },
+        {
+          "path": "packages/provider-core/src/server/orchestrationInstructions.ts",
+          "symbol": "const deviceToolInstructions"
+        }
+      ]
+    },
+    {
+      "id": "t3-mcp-tools",
+      "label": "T3 MCP toolkit (t3-code)",
+      "kind": "mcp",
+      "channel": "tools",
+      "purpose": "About 100 tools served from T3's /mcp endpoint with a per-thread bearer token (103 with the Home Screen widget flag): orchestration (delegate_task, task_status, t3_thread_*), workflows, PRs and CI, preview browser, devices, secrets, MCP server settings, html_render. How many schemas the model sees depends on the delegate. Claude Code defers MCP tools behind its ToolSearch. Codex keeps most behind Code Mode and registers t3_thread_wait and delegate_task directly. Pi and deferring ACP agents list three direct tools plus tool_search.",
+      "when": [
+        {
+          "toggle": "t3_mcp",
+          "is": true
+        }
+      ],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "provider",
+              "is": "claude"
+            }
+          ],
+          "label": "Deferred names behind Claude Code's ToolSearch",
+          "tokens": {
+            "value": 990,
+            "basis": "estimated",
+            "scalesWith": "number of T3 tools (about 100)"
+          }
+        },
+        {
+          "when": [
+            {
+              "toggle": "provider",
+              "is": "opencode"
+            }
+          ],
+          "label": "Full listing (no deferral)",
+          "tokens": {
+            "value": 16300,
+            "basis": "estimated",
+            "scalesWith": "T3 tools enabled for the session"
+          }
+        },
+        {
+          "when": [
+            {
+              "toggle": "provider",
+              "is": [
+                "pi",
+                "acp"
+              ]
+            }
+          ],
+          "label": "Deferred: 3 direct tools + tool_search",
+          "tokens": {
+            "value": 600,
+            "basis": "estimated"
+          }
+        }
+      ],
+      "tokens": {
+        "value": 600,
+        "basis": "estimated",
+        "scalesWith": "Codex Code Mode namespace listing plus two direct tools"
+      },
+      "cache": "session",
+      "excerpt": "\"Start one child agent with only `task`. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.\",",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "path": "apps/server/src/mcp/toolkits/orchestrator/tools.ts",
+          "symbol": "DelegateTaskTool"
+        },
+        {
+          "path": "apps/server/src/mcp/McpHttpServer.ts",
+          "symbol": "layerDeferredListing"
+        },
+        {
+          "path": "apps/server/src/mcp/McpToolExposure.ts",
+          "symbol": "DIRECT_TOOLS"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts",
+          "symbol": "CODEX_DIRECT_ONLY_T3_TOOLS"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
+          "symbol": "const CLAUDE_T3_MCP_SERVER = \"t3-code\";"
+        }
+      ]
+    },
+    {
+      "id": "codex-context",
+      "label": "Codex additionalContext entries",
+      "kind": "subagents",
+      "channel": "developer",
+      "purpose": "For Codex the orchestration sections, runtime info and browser (and device) guidance go as numbered additionalContext entries on turn/start, each under Codex's 4,000-byte cap, and land as <key>...</key> developer messages; a multi-folder project's folder list goes as its own entry. Not developer_instructions, which a model-catalog mode text would override. With no T3 MCP, Codex gets no T3 text at all.",
+      "when": [
+        {
+          "toggle": "provider",
+          "is": "codex"
+        },
+        {
+          "toggle": "t3_mcp",
+          "is": true
+        }
+      ],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "device_tools",
+              "is": true
+            }
+          ],
+          "label": "+ t3_code_tools device guidance",
+          "tokens": {
+            "value": 2070,
+            "basis": "estimated"
+          }
+        }
+      ],
+      "tokens": {
+        "value": 1640,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "excerpt": "// Split values to fit per-entry caps; number keys because Codex emits them in key order.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "apps/server/src/provider/CodexDeveloperInstructions.ts",
+          "symbol": "export function buildCodexAdditionalContext"
+        },
+        {
+          "path": "apps/server/src/provider/CodexDeveloperInstructions.ts",
+          "symbol": "CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts",
+          "symbol": "buildCodexAdditionalContext("
+        }
+      ]
+    },
+    {
+      "id": "delegate-plan-mode",
+      "label": "Delegate's own plan-mode text (opaque)",
+      "kind": "mode",
+      "channel": "developer",
+      "purpose": "T3 flips the delegate's native mode switch and adds no text: Claude runs with permissionMode plan, Codex receives collaborationMode plan and supplies its own mode instructions.",
+      "when": [
+        {
+          "toggle": "plan_mode",
+          "is": true
+        },
+        {
+          "toggle": "provider",
+          "is": [
+            "claude",
+            "codex"
+          ]
+        }
+      ],
+      "cache": "session",
+      "excerpt": "// Codex supplies its own mode instructions; send both modes to clear Plan on exit.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
+          "symbol": "function permissionModeForClaudeRuntimePolicy"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts",
+          "symbol": "Codex supplies its own mode instructions"
+        }
+      ]
+    },
+    {
+      "id": "handoff-native",
+      "label": "Context handoff (injected history)",
+      "kind": "history",
+      "channel": "history",
+      "purpose": "On a provider switch T3 hands over the app thread's history verbatim, not as an LLM summary: a budgeted selection of intact user and assistant messages and command outcomes that favors the latest exchange and the original request. A coverage header lists omitted item IDs to fetch with t3_thread_read. Codex is the only adapter with injectHistory, so the items go into its native thread via thread/inject_items before the turn.",
+      "when": [
+        {
+          "toggle": "provider_switch",
+          "is": true
+        },
+        {
+          "toggle": "provider",
+          "is": "codex"
+        }
+      ],
+      "tokens": {
+        "value": 16000,
+        "basis": "estimated",
+        "scalesWith": "prior thread history (cap T3CODE_CONTEXT_HANDOFF_TOKEN_CAP, default 16,000, clamped 1,024-64,000; counted as one token per UTF-8 byte)"
+      },
+      "cache": "session",
+      "excerpt": "Items included below need no read. Run/item IDs identify historical activity; no foreign tool calls are replayed.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/provider-core/src/server/handoffBudget.ts",
+          "symbol": "export function selectHistory"
+        },
+        {
+          "path": "packages/provider-core/src/server/handoffBudget.ts",
+          "symbol": "DEFAULT_HANDOFF_TOKEN_CAP = 16_000"
+        },
+        {
+          "path": "packages/provider-core/src/server/handoffBudget.ts",
+          "symbol": "export function handoffCoverage"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/ContextHandoffService.ts",
+          "symbol": "prepareProviderHandoff"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts",
+          "symbol": "injectHistory: Effect.fn(\"CodexAdapter.injectHistory\")"
+        }
+      ]
+    },
+    {
+      "id": "acp-instructions",
+      "label": "<t3_code_instructions>",
+      "kind": "mode",
+      "channel": "user",
+      "purpose": "ACP has no system or developer field, so T3 prepends its instructions to the first prompt: the interaction-mode text, browser and device guidance, the orchestration rules, and a terminal fallback for agents that accept the MCP server but hide its tools. The user's words follow in <user_request>. Re-sent only when the mode or tool availability changes, or after compaction.",
+      "when": [
+        {
+          "toggle": "provider",
+          "is": "acp"
+        }
+      ],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "t3_mcp",
+              "is": false
+            },
+            {
+              "toggle": "plan_mode",
+              "is": true
+            }
+          ],
+          "label": "Plan mode text only",
+          "tokens": {
+            "value": 100,
+            "basis": "estimated"
+          }
+        },
+        {
+          "when": [
+            {
+              "toggle": "t3_mcp",
+              "is": false
+            }
+          ],
+          "label": "Default mode text only",
+          "tokens": {
+            "value": 75,
+            "basis": "estimated"
+          }
+        },
+        {
+          "when": [
+            {
+              "toggle": "plan_mode",
+              "is": true
+            }
+          ],
+          "label": "Plan mode + T3 tool guidance",
+          "tokens": {
+            "value": 1455,
+            "basis": "estimated"
+          },
+          "excerpt": "Investigate with read-only actions and do not edit files or otherwise execute the implementation."
+        }
+      ],
+      "tokens": {
+        "value": 1430,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "excerpt": "return `<t3_code_instructions>\\n${instructions.join(\"\\n\\n\")}\\n</t3_code_instructions>\\n\\n<user_request>\\n${input.prompt}\\n</user_request>`;",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/provider-core/src/server/orchestrationInstructions.ts",
+          "symbol": "export function t3AcpPromptWithInstructions"
+        },
+        {
+          "path": "packages/provider-core/src/server/orchestrationInstructions.ts",
+          "symbol": "T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS"
+        },
+        {
+          "path": "packages/provider-acp/src/server/adapter.ts",
+          "symbol": "t3AcpPromptWithInstructions({"
+        }
+      ]
+    },
+    {
+      "id": "handoff-inline",
+      "label": "Context handoff (inline prefix)",
+      "kind": "history",
+      "channel": "user",
+      "purpose": "Every delegate without injectHistory gets the same verbatim handoff prepended to the user's text. inlineContextLength tells the adapter which prefix is not the user's words. Delivery status (pending, injected, inline) is stored per native thread, so an ambiguous delivery forces a fresh native thread.",
+      "when": [
+        {
+          "toggle": "provider_switch",
+          "is": true
+        },
+        {
+          "toggle": "provider",
+          "is": [
+            "claude",
+            "opencode",
+            "pi",
+            "acp"
+          ]
+        }
+      ],
+      "tokens": {
+        "value": 16000,
+        "basis": "estimated",
+        "scalesWith": "prior thread history (handoff cap, default 16,000)"
+      },
+      "cache": "turn",
+      "excerpt": "context === \"\" ? userText : `${context}\\n\\nUser message:\\n${userText}`;",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "apps/server/src/orchestration-v2/ContextHandoffDelivery.ts",
+          "symbol": "export const withInlineContext"
+        },
+        {
+          "path": "packages/provider-core/src/server/ProviderAdapter.ts",
+          "symbol": "readonly inlineContextLength?: number;"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/ContextHandoffDelivery.ts",
+          "symbol": "deliverContextHandoffs"
+        }
+      ]
+    },
+    {
+      "id": "user-message",
+      "label": "User message",
+      "kind": "user_input",
+      "channel": "user",
+      "purpose": "The user's text as typed. A delegated child receives only the parent's task string (plus an optional role instruction from the same call), with no parent history.",
+      "when": [],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "subagent",
+              "is": true
+            }
+          ],
+          "label": "Delegated child: the task alone",
+          "tokens": {
+            "value": 300,
+            "basis": "estimated",
+            "scalesWith": "length of the delegated task"
+          }
+        }
+      ],
+      "tokens": {
+        "value": 50,
+        "basis": "estimated",
+        "scalesWith": "length of the user's prompt"
+      },
+      "cache": "turn",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "apps/server/src/orchestration-v2/Orchestrator.ts",
+          "symbol": "prompt: command.task"
+        },
+        {
+          "path": "apps/server/src/mcp/toolkits/orchestrator/tools.ts",
+          "symbol": "No parent history."
+        },
+        {
+          "path": "apps/server/src/mcp/delegatedTaskModes.ts",
+          "symbol": "sub-agent for this task."
+        }
+      ]
+    },
+    {
+      "id": "acp-runtime-info",
+      "label": "Runtime info (ACP text block)",
+      "kind": "environment",
+      "channel": "user",
+      "purpose": "For ACP, runtime info and PR linking ride a second text block after the prompt. They are re-sent only after compaction or when the text changes, and PR linking is dropped when the agent's session already carries it.",
+      "when": [
+        {
+          "toggle": "provider",
+          "is": "acp"
+        }
+      ],
+      "tokens": {
+        "value": 420,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/provider-acp/src/server/adapter.ts",
+          "symbol": "sendRuntimeInstructions"
+        },
+        {
+          "path": "packages/provider-acp/src/server/adapter.ts",
+          "symbol": "sessionCarriesPullRequestLinking"
+        },
+        {
+          "path": "packages/provider-core/src/server/runtimeInstructions.ts",
+          "symbol": "export function buildRuntimeInstructions"
+        }
+      ]
+    }
+  ],
+  "turn": [
+    {
+      "id": "delegated-completion",
+      "label": "Delegated task completed",
+      "kind": "subagents",
+      "channel": "user",
+      "trigger": "A child started with delegate_task reaches a terminal state.",
+      "purpose": "A synthetic user message wakes the parent run. Results are inlined up to 16,000 bytes in total; the rest point to task_status.",
+      "tokens": {
+        "value": 200,
+        "basis": "estimated",
+        "scalesWith": "child result length (inlined up to 16,000 bytes)"
+      },
+      "excerpt": "return `${label}. Use task_status with taskId ${taskId} to read the result.`;",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "apps/server/src/orchestration-v2/Orchestrator.ts",
+          "symbol": "function delegatedCompletionWakeDetail"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/ProviderContinuationService.ts",
+          "symbol": "function delegatedCompletionText"
+        }
+      ]
+    },
+    {
+      "id": "background-continuation",
+      "label": "Background task completed",
+      "kind": "reminder",
+      "channel": "user",
+      "trigger": "Background work the agent started (commands, subagents, workflows) finishes after its turn settled.",
+      "purpose": "A short continuation message that restarts the delegate's loop, since T3 owns the wake-up and the delegate does not.",
+      "tokens": {
+        "value": 5,
+        "basis": "estimated"
+      },
+      "excerpt": "const CONTINUATION_MESSAGE_TEXT = \"Background task completed.\";",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "apps/server/src/orchestration-v2/ProviderContinuationService.ts",
+          "symbol": "CONTINUATION_MESSAGE_TEXT"
+        },
+        {
+          "path": "docs/internals/03_providers.md",
+          "symbol": "Work outliving a turn."
+        }
+      ]
+    },
+    {
+      "id": "codex-context-restore",
+      "label": "Re-injected additionalContext",
+      "kind": "subagents",
+      "channel": "developer",
+      "trigger": "A Codex older than 0.171 compacted the thread. After turn/completed, T3 pushes the stored entries back with thread/inject_items.",
+      "when": [
+        {
+          "toggle": "provider",
+          "is": "codex"
+        },
+        {
+          "toggle": "t3_mcp",
+          "is": true
+        }
+      ],
+      "purpose": "Older Codex drops client developer messages during compaction but resends additionalContext only when it changes, so T3 restores them itself. From Codex 0.171 the compacted history keeps them and T3 skips the restore.",
+      "tokens": {
+        "value": 1640,
+        "basis": "estimated"
+      },
+      "excerpt": "// Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts",
+          "symbol": "restoreAdditionalContext"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts",
+          "symbol": "parsedVersion.major > 0 || parsedVersion.minor >= 171"
+        }
+      ]
+    },
+    {
+      "id": "acp-instructions-resend",
+      "label": "<t3_code_instructions> resent",
+      "kind": "mode",
+      "channel": "user",
+      "trigger": "The interaction mode or T3 tool availability changed, or the ACP agent compacted.",
+      "when": [
+        {
+          "toggle": "provider",
+          "is": "acp"
+        }
+      ],
+      "purpose": "Mode switches reach ACP agents only as prompt text, so the wrapper is prepended again to the next prompt.",
+      "tokens": {
+        "value": 1430,
+        "basis": "estimated"
+      },
+      "excerpt": "// Read delivery state after the awaits above, so a compaction that lands\n          // while the prompt is prepared still resends the notes in this prompt.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/provider-acp/src/server/adapter.ts",
+          "symbol": "compactionMarker"
+        },
+        {
+          "path": "packages/provider-core/src/server/orchestrationInstructions.ts",
+          "symbol": "input.previousState?.interactionMode === input.state.interactionMode"
+        }
+      ]
+    },
+    {
+      "id": "subagent-device-hook",
+      "label": "SubagentStart device context",
+      "kind": "tool_guidance",
+      "channel": "user",
+      "trigger": "Claude starts a native subagent in a session that holds the device capability.",
+      "when": [
+        {
+          "toggle": "provider",
+          "is": "claude"
+        },
+        {
+          "toggle": "t3_mcp",
+          "is": true
+        },
+        {
+          "toggle": "device_tools",
+          "is": true
+        }
+      ],
+      "purpose": "Native subagents start from their task, not the session's system prompt, so a SubagentStart hook adds the device rules (and the browser rules when the session holds the preview capability) as additionalContext.",
+      "tokens": {
+        "value": 470,
+        "basis": "estimated"
+      },
+      "excerpt": "// Native subagents start from their task, not this session's system prompt.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
+          "symbol": "const subagentInstructions"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
+          "symbol": "const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;"
+        }
+      ]
+    },
+    {
+      "id": "fork-merge-back",
+      "label": "Fork merge-back delta",
+      "kind": "history",
+      "channel": "user",
+      "trigger": "A forked or side thread is merged back into its parent.",
+      "purpose": "A fork_delta_summary handoff of what happened in the fork, delivered like a provider handoff: a budgeted selection of the fork's verbatim items. T3 also stores a compact 240-character-per-item summary, but sends such summaries only for older handoffs that carry no item history.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "apps/server/src/orchestration-v2/ContextHandoffService.ts",
+          "symbol": "function makeForkDeltaSummary"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/ContextHandoffService.ts",
+          "symbol": "const prepareForkDelta"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/ContextHandoffDelivery.ts",
+          "symbol": ".filter((handoff) => handoff.history === undefined)"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/ContextHandoffDelivery.ts",
+          "symbol": "merge_back / fork_delta_summary"
+        }
+      ]
+    }
+  ],
+  "compaction": [
+    {
+      "target": "Native conversation",
+      "ref": "delegate-prompt",
+      "fate": "summarized",
+      "detail": "The delegate compacts with its own algorithm. T3 only times it: with the opt-in (beta) idle compaction, an idle Claude thread at 200k+ context tokens is compacted about 2 minutes before its prompt cache expires (1 hour on subscriptions, 5 minutes on API keys), so the compaction read is still cached. A Labs switch, off by default, can have the delegate prepare that compaction on a copy of the session once it reaches 65% of its compaction point, swapped in between turns.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/contracts/src/settings.ts",
+          "symbol": "Before the cache expires (beta)"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/BackgroundCompaction.ts",
+          "symbol": "BACKGROUND_COMPACTION_START_RATIO = 0.65"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/IdleCompaction.ts",
+          "symbol": "export function idleCompactionWindow"
+        },
+        {
+          "path": "packages/shared/src/claudeCompaction.ts",
+          "symbol": "COMPACTION_SUGGESTION_MIN_TOKENS = 200_000"
+        }
+      ]
+    },
+    {
+      "target": "Codex additionalContext",
+      "ref": "codex-context",
+      "fate": "kept",
+      "detail": "From Codex 0.171 the compacted history keeps the entries. For older Codex T3 re-injects them as developer items after the compacting turn completes.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts",
+          "symbol": "restoreAdditionalContext"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts",
+          "symbol": "Codex 0.171 began keeping additionalContext in the compacted history"
+        }
+      ]
+    },
+    {
+      "target": "ACP instructions and runtime info",
+      "ref": "acp-instructions",
+      "fate": "reattached",
+      "detail": "A compaction marker forces both onto the next prompt.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/provider-acp/src/server/adapter.ts",
+          "symbol": "compactionMarker !== undefined"
+        }
+      ]
+    },
+    {
+      "target": "System-prompt appends (Claude, OpenCode, Pi)",
+      "ref": "orchestration-system",
+      "fate": "kept",
+      "detail": "They live in the delegate's system prompt or session instructions, which the delegate keeps across its own compaction.",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
+          "symbol": "append: ["
+        },
+        {
+          "path": "packages/provider-opencode/src/server/v2/adapter.ts",
+          "symbol": "client.session.instructions.entry.put"
+        }
+      ]
+    },
+    {
+      "target": "Inline handoff",
+      "ref": "handoff-inline",
+      "fate": "summarized",
+      "detail": "Once delivered it is ordinary user text in the native history, so the delegate's summary absorbs it. A handoff still pending at a compaction turn is held for the next turn, because compaction cannot carry inline transcripts.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "apps/server/src/orchestration-v2/ContextHandoffDelivery.ts",
+          "symbol": "Compaction cannot carry inline transcripts"
+        }
+      ]
+    },
+    {
+      "target": "App thread history",
+      "fate": "persisted",
+      "detail": "T3's event-sourced thread keeps every item regardless of what the delegate forgets; t3_thread_read recovers any omitted item by ID.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/provider-core/src/server/handoffBudget.ts",
+          "symbol": "export function handoffCoverage"
+        },
+        {
+          "path": "docs/internals/01_architecture.md",
+          "symbol": "persisted projections are the source of truth"
+        }
+      ]
+    }
+  ],
+  "idle": [
+    {
+      "action": "compact",
+      "on": false,
+      "trigger": "Two minutes before Claude Code's reported cache expiry, for Claude Code threads of 200,000+ tokens, when turned on",
+      "limit": "One per completed run",
+      "detail": "The default waits until the user returns. One exception is on by default: if a scheduled task will next run after the cache expires, T3 compacts right away while it is warm.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/contracts/src/settings.ts",
+          "symbol": ": \"onReturn\");"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/IdleCompaction.ts",
+          "symbol": "const LEAD_MS = 2 * 60_000;"
+        },
+        {
+          "path": "apps/server/src/orchestration-v2/IdleCompactionService.ts",
+          "symbol": "const compactNow = nextRunMs !== null && nextRunMs > window.endMs;"
+        }
+      ]
+    }
+  ]
+}

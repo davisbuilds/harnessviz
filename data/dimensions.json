@@ -1,0 +1,185 @@
+[
+  {
+    "id": "tool_interface",
+    "label": "Tool interface",
+    "question": "How does the model reach its tools?",
+    "categories": [
+      { "id": "direct", "label": "Direct tool list", "description": "Each tool is its own schema in the request; large catalogs may be deferred behind a search tool." },
+      { "id": "code-mode", "label": "Code mode", "description": "The model writes code in a sandbox, and that code calls the tools." },
+      { "id": "repl-only", "label": "Single REPL", "description": "One persistent interpreter is the only model-visible tool; everything else is a function inside it." },
+      { "id": "delegated", "label": "Delegated", "description": "The product drives other agents and does not define the model's tools itself." }
+    ]
+  },
+  {
+    "id": "edit_tool",
+    "label": "File editing",
+    "question": "How does the model change a file?",
+    "categories": [
+      { "id": "string-replace", "label": "Exact replace", "description": "One exact, unique old-string to new-string replacement per call." },
+      { "id": "multi-replace", "label": "Multi-replace", "description": "Several exact replacements per call, matched against the original file, with a normalized fuzzy fallback." },
+      { "id": "patch-format", "label": "Patch format", "description": "A custom multi-file patch located by context lines instead of line numbers." },
+      { "id": "hybrid", "label": "Fuzzy replace + patch", "description": "A fuzzy replace chain, plus a patch mode offered only to some model families." },
+      { "id": "model-matched", "label": "Format per model", "description": "Each model family gets the edit format it was trained on, a patch format for some and exact string replacement for others, with no documented fuzzy fallback." },
+      { "id": "delegated", "label": "Delegated", "description": "Whatever the driven agent uses." }
+    ]
+  },
+  {
+    "id": "shell_model",
+    "label": "Shell",
+    "question": "What happens when the model runs a command?",
+    "categories": [
+      { "id": "fresh-process", "label": "Fresh process", "description": "A new process per command, usually sourcing a snapshot of the user's login environment." },
+      { "id": "yielding-sessions", "label": "Yielding sessions", "description": "A command returns after a short wait with a handle; the model polls it or writes to its stdin." },
+      { "id": "backend-routed", "label": "Routed backends", "description": "The same tool runs on a configurable backend: local, Docker, SSH, or a cloud sandbox." },
+      { "id": "repl-async", "label": "Async in the REPL", "description": "Commands are launched from inside the interpreter and run in the background by default." },
+      { "id": "delegated", "label": "Delegated", "description": "Whatever the driven agent uses." }
+    ]
+  },
+  {
+    "id": "tool_parallelism",
+    "label": "Parallel tools",
+    "question": "When do tool calls run at the same time?",
+    "categories": [
+      { "id": "safety-batches", "label": "Read-only batches", "description": "Consecutive calls that declare themselves concurrency-safe run together; anything else runs alone." },
+      { "id": "rw-lock", "label": "Reader/writer lock", "description": "Parallel-safe tools take a shared lock, mutating tools an exclusive one." },
+      { "id": "parallel-default", "label": "Parallel by default", "description": "The whole batch runs concurrently unless a called tool is marked sequential." },
+      { "id": "path-reservation", "label": "Path reservations", "description": "A planner reserves file paths per call; overlapping writes force a sequential break." },
+      { "id": "sequential", "label": "Sequential", "description": "One tool call at a time; parallelism moves inside code or into subagents." },
+      { "id": "delegated", "label": "Delegated", "description": "Whatever the driven agent uses." }
+    ]
+  },
+  {
+    "id": "sandbox",
+    "label": "Sandbox",
+    "question": "What stops a command from touching more than it should?",
+    "categories": [
+      { "id": "os-native", "label": "OS sandbox", "description": "The harness ships its own OS-level sandbox (Seatbelt, bubblewrap, seccomp) and network proxy." },
+      { "id": "container-backends", "label": "Container backends", "description": "Isolation comes from optionally running tools in containers or remote VMs." },
+      { "id": "none", "label": "None built in", "description": "No isolation; the docs tell you to bring a container or VM." },
+      { "id": "delegated", "label": "Delegated", "description": "Each driven agent's own sandbox applies." }
+    ]
+  },
+  {
+    "id": "approval",
+    "label": "Approvals",
+    "question": "Who decides whether a risky action may run?",
+    "categories": [
+      { "id": "policy-and-prompt", "label": "Policy, then a human", "description": "Rules decide first, a human is asked on a miss, and an LLM reviewer can stand in for the human." },
+      { "id": "llm-reviewer-default", "label": "LLM reviewer by default", "description": "A second model approves or denies risky commands unless configured otherwise; hard floors still apply." },
+      { "id": "trust-perimeter", "label": "Trust perimeter", "description": "No prompts for the owner by default; safety comes from controlling who can talk to the agent." },
+      { "id": "none", "label": "None (YOLO)", "description": "No approval step; optional hooks can add one." },
+      { "id": "relayed", "label": "Relayed", "description": "The driven agent's own approval requests are forwarded to whichever device the user is on." }
+    ]
+  },
+  {
+    "id": "compaction",
+    "label": "Compaction",
+    "question": "What happens when the context window fills up?",
+    "categories": [
+      { "id": "client-summary", "label": "Client-side summary", "description": "The harness asks a model for a structured summary and rebuilds context from it plus a recent tail." },
+      { "id": "server-side", "label": "Server-side summary", "description": "The provider returns an opaque compacted item; local summarization remains a fallback." },
+      { "id": "delegated", "label": "Delegated", "description": "Each driven agent compacts its own context." }
+    ]
+  },
+  {
+    "id": "cache_strategy",
+    "label": "Prompt caching",
+    "question": "How does the harness keep the prompt cache warm?",
+    "categories": [
+      { "id": "prefix-plus-deltas", "label": "Stable prefix + delta messages", "description": "A static prompt prefix never changes; per-turn facts and changes arrive as separate messages." },
+      { "id": "transcript-native", "label": "Changes live in the transcript", "description": "Prompt sections and tool additions are appended as mid-conversation system messages, natively where the provider allows." },
+      { "id": "frozen-per-session", "label": "Frozen per session", "description": "The prompt is built once per session; only compaction may rebuild it, and prompt-changing commands wait for the next session." },
+      { "id": "append-only-diffs", "label": "Append-only + diffs", "description": "History is strictly appended, and context changes are recorded as diffs so the prefix stays byte-stable." },
+      { "id": "server-assembled", "label": "Assembled server-side", "description": "The vendor finishes the prompt on its own servers, so the cache layout is neither published nor observable; only its effects are documented." },
+      { "id": "delegated", "label": "Delegated", "description": "Each driven agent manages its own cache." }
+    ]
+  },
+  {
+    "id": "subagents",
+    "label": "Subagents",
+    "question": "How does one agent hand work to another?",
+    "categories": [
+      { "id": "in-process", "label": "In-process children", "description": "The same loop runs recursively in the same process with a fresh or forked context." },
+      { "id": "persistent-sessions", "label": "Persistent sessions", "description": "Children are full sessions that outlive the call and report back by message." },
+      { "id": "build-your-own", "label": "Build your own", "description": "Not built in on purpose; extensions spawn separate agent processes." },
+      { "id": "cross-agent", "label": "Across products", "description": "Work moves between different vendors' agents." }
+    ]
+  },
+  {
+    "id": "mcp",
+    "label": "MCP",
+    "question": "How are Model Context Protocol tools exposed?",
+    "categories": [
+      { "id": "tool-search", "label": "Behind a search tool", "description": "MCP tools stay out of the request until the model looks them up with a search tool; it then calls them directly or through a bridge tool." },
+      { "id": "files", "label": "From files", "description": "Tool descriptions are synced to files the agent reads on demand; the prompt carries only the tool names." },
+      { "id": "code-mediated", "label": "Through code", "description": "MCP tools are never declared to the model; code inside a sandbox or REPL discovers and calls them." },
+      { "id": "delegated", "label": "Delegated", "description": "Each driven agent's own MCP configuration applies." }
+    ]
+  },
+  {
+    "id": "skills",
+    "label": "Skills",
+    "question": "How does the agent learn a new procedure?",
+    "categories": [
+      { "id": "authored", "label": "Authored SKILL.md", "description": "People write SKILL.md folders; only names and descriptions sit in the prompt until one is loaded." },
+      { "id": "agent-authored", "label": "Agent-authored", "description": "The agent creates and edits its own skills, and something curates them over time." },
+      { "id": "executable", "label": "Executable", "description": "Skills are code packages imported into the agent's runtime, not just instructions." },
+      { "id": "delegated", "label": "Delegated", "description": "Each driven agent's own skills apply." }
+    ]
+  },
+  {
+    "id": "hooks",
+    "label": "Hooks",
+    "question": "How do you intercept the loop?",
+    "categories": [
+      { "id": "shell-hooks", "label": "Shell hooks", "description": "Out-of-process commands receive JSON on stdin at lifecycle events and can block." },
+      { "id": "in-process-api", "label": "In-process API", "description": "Plugins or extensions subscribe to typed events inside the harness process." },
+      { "id": "none", "label": "None", "description": "No user hook system." },
+      { "id": "delegated", "label": "Delegated", "description": "Each driven agent's own hooks apply." }
+    ]
+  },
+  {
+    "id": "memory",
+    "label": "Memory",
+    "question": "What persists between sessions besides the transcript?",
+    "categories": [
+      { "id": "instructions-only", "label": "Instruction files only", "description": "AGENTS.md-style files the user maintains; no automatic memory." },
+      { "id": "auto-memory", "label": "Automatic memory", "description": "Background jobs extract and consolidate memories into files the agent can recall." },
+      { "id": "learning-loop", "label": "Learning loop", "description": "A background reviewer regularly decides what memories and skills to write, and a curator prunes them." },
+      { "id": "self-refining", "label": "Self-refining harness", "description": "The agent edits its own supplemental prompts, memories, skills, and subagent specs, with review and rollback." },
+      { "id": "delegated", "label": "Delegated", "description": "Each driven agent's own memory applies; the product stores threads." }
+    ]
+  },
+  {
+    "id": "surfaces",
+    "label": "Surfaces",
+    "question": "Where can you talk to it?",
+    "categories": [
+      { "id": "terminal-plus-sdk", "label": "Terminal + SDK", "description": "A TUI plus headless, RPC, or SDK modes for embedding." },
+      { "id": "dev-everywhere", "label": "Every developer surface", "description": "Terminal, IDE, desktop, web, and cloud, all on one engine." },
+      { "id": "chat-everywhere", "label": "Every chat app", "description": "An always-on gateway that answers on messaging platforms, plus apps and a web UI." },
+      { "id": "multi-device-cockpit", "label": "Multi-device cockpit", "description": "One local server with desktop, web, and phone clients for agents running anywhere." }
+    ]
+  },
+  {
+    "id": "providers",
+    "label": "Models",
+    "question": "Which models can drive it?",
+    "categories": [
+      { "id": "first-party", "label": "First-party", "description": "Built around one vendor's models and API, with that vendor's cloud routes." },
+      { "id": "provider-agnostic", "label": "Provider-agnostic", "description": "Its own provider layer over many vendors and any OpenAI-compatible endpoint." },
+      { "id": "drives-agents", "label": "Drives agents", "description": "Reuses the subscriptions of the agents it drives instead of calling models itself." }
+    ]
+  },
+  {
+    "id": "prompt_assembly",
+    "label": "Prompt assembly",
+    "question": "Who builds the final request the model receives?",
+    "categories": [
+      { "id": "client", "label": "Client", "description": "The harness process on the user's machine (or the user's VM) builds every byte the provider receives, so the request can be read from source or captured." },
+      { "id": "client-plus-provider-state", "label": "Client plus provider state", "description": "The client builds each request, but the model provider holds part of the context: an opaque server-side compaction item or a response chain the client points to." },
+      { "id": "vendor-server", "label": "Vendor server", "description": "The harness vendor's own server finishes the prompt between the client and the model provider, so the final request cannot be seen or reproduced." },
+      { "id": "delegated", "label": "Delegated", "description": "The product drives other agents; each driven agent's own assembly applies." }
+    ]
+  }
+]

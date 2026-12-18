@@ -1,0 +1,447 @@
+{
+  "harness": "opencode",
+  "basis": "source",
+  "summary": "opencode sends a small, model-family-specific base prompt and keeps everything else in one hashed instruction baseline. That baseline is a single system part ordered from most to least shared: Code Mode catalog, MCP guidance, references, skills, AGENTS.md, date and environment, API-managed entries, then the selected agent's own instructions. It is frozen per epoch, and later changes arrive as chronological system messages. Distinctively, plan mode is an agent whose rules are that last instruction source, so entering or leaving it sends an instruction update rather than a new system prompt, MCP tools never appear as tool schemas (each server is a namespace in a text catalog, called from `execute`), and a driver such as T3 Code can inject its own keyed instruction entries over the HTTP API.",
+  "cacheMinimum": { "tokens": 512, "evidence": [{"url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching#cache-limitations", "note": "512 tokens for current Claude models on the Claude API"}] },
+  "toggles": [
+    { "id": "model_family", "label": "Model family", "description": "Matched on the model ID by the optimize plugins. anthropic = base prompt plus a code-comments section appended; gpt5 = gpt.txt replaces the base and the patch tool replaces edit/write (GPT-6.2 and Astra 6.3 IDs get their own longer replacement prompts); kimi = base prompt plus a short kimi.txt note appended; other = the generic base prompt.", "options": ["anthropic", "gpt5", "kimi", "other"], "cacheDomain": true, "default": "anthropic" },
+    { "id": "plan_mode", "label": "Plan agent selected", "description": "The session's agent is plan. Its permissions deny edits outside the plan directory, and its rules are the last instruction source in the system baseline.", "default": false, "generic": "plan_mode" },
+    { "id": "subagent", "label": "Running as a general subagent", "description": "A child session started by the subagent tool with the built-in general agent, which denies the question tool. At the default depth limit of 2 it can still start subagents of its own.", "default": false, "generic": "subagent" },
+    { "id": "custom_agent_prompt", "label": "Agent with its own prompt", "description": "The selected agent sets `system` (for example the built-in explore subagent). Its prompt replaces the base prompt and model-family optimization is skipped; explore also denies `execute`, so Code Mode disappears.", "default": false, "generic": "custom_system_prompt" },
+    { "id": "git_repo", "label": "Inside a git repo", "description": "Changes one line of the <env> block.", "default": true, "generic": "git_repo" },
+    { "id": "project_instructions", "label": "AGENTS.md present", "description": "Global AGENTS.md (or ~/.claude/CLAUDE.md) and project AGENTS.md/CLAUDE.md files were discovered.", "default": true, "generic": "project_instructions" },
+    { "id": "mcp_servers", "label": "MCP servers connected", "description": "Connected servers add an <mcp_instructions> source and entries in the Code Mode catalog (not tool schemas, unless a server sets codemode false).", "default": false, "generic": "mcp_servers" },
+    { "id": "skills", "label": "Skills available", "description": "At least one SKILL.md with a description is visible to the agent.", "default": false, "generic": "skills" },
+    { "id": "home_memory", "label": "Home memory (flag)", "description": "The home_memory flag (off in release builds) in any local session; adds a `files` reference to a personal workspace shared across projects.", "default": false, "generic": "memory" },
+    { "id": "instruction_entries", "label": "Driver instruction entries", "description": "A client has set keyed instruction entries on this session through /api/experimental/session/:id/instructions/entries.", "default": false }
+  ],
+  "request": [
+    {
+      "id": "tools-direct",
+      "label": "Direct tool schemas",
+      "kind": "tool_schemas",
+      "channel": "tools",
+      "purpose": "Built-in tools declared directly, sorted by name: edit, glob, grep, question, read, shell, skill, subagent, webfetch, write (websearch only when a provider is available). generate_image and generate_video are Code Mode tools since 2026-11-25. The subagent description is extended per request with the subagents this agent may call.",
+      "variants": [
+        { "when": [{ "toggle": "custom_agent_prompt", "is": true }], "label": "Explore: read, search, fetch and shell tools only", "tokens": { "value": 1260, "basis": "estimated" } },
+        { "when": [{ "toggle": "model_family", "is": "gpt5" }], "label": "GPT-5+: patch replaces edit and write", "tokens": { "value": 2650, "basis": "estimated" }, "excerpt": "Use the `patch` tool to edit files. Your patch language is a stripped‑down, file‑oriented diff format designed to be easy to parse and safe to apply." },
+        { "when": [{ "toggle": "subagent", "is": true }], "label": "General subagent: no question tool", "tokens": { "value": 2460, "basis": "estimated" } }
+      ],
+      "tokens": { "value": 2800, "basis": "estimated", "scalesWith": "number of subagents listed in the subagent tool description" },
+      "cache": "session",
+      "cacheBreakpoint": "tools",
+      "breakpointWhen": [{"toggle": "model_family", "is": ["anthropic"]}],
+      "excerpt": "Edit the contents of a file by finding and replacing exact text.",
+      "confidence": "verified",
+      "evidence": [
+        { "path": "packages/core/src/tool/plugin/edit.ts", "symbol": "Edit the contents of a file by finding and replacing exact text.", "note": "size: the ten tools' descriptions and parameter descriptions come to about 8,000 characters (explore and general listed as subagents), plus an estimated 3,200 characters of JSON Schema structure" },
+        { "path": "packages/schema/src/question.ts", "symbol": "Question.Prompt" },
+        { "path": "packages/core/src/tool/model-policy.ts", "symbol": "usesPatch" },
+        { "path": "packages/core/src/tool.ts", "symbol": ".sort(([left], [right])" },
+        { "path": "packages/core/src/tool/patch.txt" },
+        { "path": "packages/core/src/tool/plugin/subagent.ts", "symbol": "Available subagents:" },
+        { "path": "packages/core/src/tool/plugin/image-generate.ts", "symbol": "options: { codemode: { pinned: true } }" },
+        { "path": "packages/core/src/plugin/agent.ts", "symbol": "{ action: \"shell\", resource: \"*\", effect: \"allow\" }" }
+      ]
+    },
+    {
+      "id": "tools-execute",
+      "label": "`execute` (Code Mode)",
+      "kind": "tool_schemas",
+      "channel": "tools",
+      "purpose": "One freeform JavaScript tool, declared last. Its description is invariant; the changing catalog of tools it can call is delivered through instructions. Present whenever the agent may run `execute`, because opencode's own session and model tools are Code Mode tools.",
+      "when": [{ "toggle": "custom_agent_prompt", "is": false }],
+      "tokens": { "value": 350, "basis": "estimated" },
+      "cache": "global",
+      "cacheBreakpoint": "tools",
+      "breakpointWhen": [{"toggle": "model_family", "is": ["anthropic"]}],
+      "excerpt": "Run JavaScript in a confined Code Mode runtime to script tool calls and HTTP requests and compose their results.",
+      "confidence": "verified",
+      "evidence": [
+        { "path": "packages/core/src/codemode/tool.ts", "symbol": "Invariant model-facing guidance" },
+        { "path": "packages/ai/src/cache-policy.ts", "symbol": "markLastTool" }
+      ]
+    },
+    {
+      "id": "base-prompt",
+      "label": "Base system prompt",
+      "kind": "identity",
+      "channel": "system",
+      "purpose": "system[0]: the agent's own prompt if it has one, otherwise the ~1 KB harness prompt with tool guidance bullets chosen by which tools are present, then rewritten by the matching optimize plugin.",
+      "variants": [
+        { "when": [{ "toggle": "custom_agent_prompt", "is": true }], "label": "Agent prompt (explore)", "tokens": { "value": 170, "basis": "estimated" }, "excerpt": "You are a file search specialist. You excel at thoroughly navigating and exploring codebases." },
+        { "when": [{ "toggle": "model_family", "is": "gpt5" }], "label": "gpt.txt (override)", "tokens": { "value": 880, "basis": "estimated" }, "excerpt": "As you work, you send messages to the commentary channel. These are how you collaborate with the user while you work: stating assumptions and providing updates." },
+        { "when": [{ "toggle": "model_family", "is": "kimi" }], "label": "Base + appended kimi.txt", "tokens": { "value": 595, "basis": "estimated" }, "excerpt": "Handle known lookups and brief checks yourself unless asked to use a subagent." },
+        { "when": [{ "toggle": "model_family", "is": "anthropic" }], "label": "Base + appended code-comments section", "tokens": { "value": 615, "basis": "estimated" }, "excerpt": "By default, match the surrounding comment density: where the code has none, add none." }
+      ],
+      "tokens": { "value": 540, "basis": "estimated" },
+      "cache": "global",
+      "cacheBreakpoint": true,
+      "breakpointWhen": [{"toggle": "model_family", "is": ["anthropic"]}],
+      "excerpt": "You are an AI agent running in OpenCode, a coding agent harness. Help the user accomplish their goals using the tools you have available.",
+      "confidence": "verified",
+      "evidence": [
+        { "path": "packages/core/src/session/runner/prompt/system.txt" },
+        { "path": "packages/core/src/session/system-prompt.ts", "symbol": "OPENCODE_TOOL_GUIDANCE", "note": "size: system.txt (1,093 characters) with the shell, write, edit and question bullets (1,088); anthropic.txt adds 300, kimi.txt 226; gpt.txt (2,909) renders with only the shell and question bullets" },
+        { "commit": "89241176ad", "note": "question-tool bullet added to the base prompt, 2026-12-15" },
+        { "path": "packages/core/src/plugin/optimize.ts", "symbol": "AnthropicPlugin" },
+        { "path": "packages/core/src/session/model-request.ts", "symbol": "baseTranscript" },
+        { "path": "packages/core/src/plugin/system-prompt/anthropic.txt" },
+        { "path": "packages/core/src/plugin/system-prompt/gpt.txt" },
+        { "path": "packages/core/src/plugin/system-prompt/kimi.txt" },
+        { "path": "packages/core/src/plugin/agent.ts", "symbol": "PROMPT_EXPLORE" }
+      ]
+    },
+    {
+      "id": "model-identity",
+      "label": "Your Model",
+      "kind": "identity",
+      "channel": "system",
+      "purpose": "Spliced in as system[1] by the identity plugin: model name, provider ID and model ID.",
+      "tokens": { "value": 25, "basis": "estimated" },
+      "cache": "session",
+      "excerpt": "# Your Model",
+      "confidence": "verified",
+      "evidence": [{ "path": "packages/core/src/plugin/identity.ts", "symbol": "event.system.splice(1, 0" }]
+    },
+    {
+      "id": "codemode-catalog",
+      "label": "Code Mode catalog",
+      "kind": "tool_guidance",
+      "channel": "system",
+      "purpose": "First instruction source: what is callable only inside `execute`. Pinned tools (such as opencode.session.move and generate_image) are listed with signatures; namespaces such as each MCP server, automations and opencode.session are listed by name and description; other tools get one line each up to a 2,000-token budget; the model finds signatures with `search`.",
+      "when": [{ "toggle": "custom_agent_prompt", "is": false }],
+      "variants": [
+        { "when": [{ "toggle": "mcp_servers", "is": true }], "label": "Catalog including MCP namespaces", "tokens": { "value": 900, "basis": "estimated", "scalesWith": "number of MCP servers and the length of their descriptions" } }
+      ],
+      "tokens": { "value": 650, "basis": "estimated", "scalesWith": "number of Code Mode tools registered" },
+      "cache": "session",
+      "excerpt": "Every other tool you have is a normal tool call: call it directly, never inside",
+      "confidence": "verified",
+      "evidence": [
+        { "path": "packages/core/src/codemode/catalog.ts", "symbol": "Every other tool you have is a normal tool call" },
+        { "path": "packages/core/src/codemode/catalog.ts", "symbol": "const BUDGET = 2_000" },
+        { "path": "packages/core/src/codemode/instructions.ts", "symbol": "A namespace is not a tool." },
+        { "path": "packages/core/src/session/context.ts", "symbol": "CodeModeInstructions.make(tools.codeModeCatalog)" }
+      ]
+    },
+    {
+      "id": "mcp-instructions",
+      "label": "MCP server instructions",
+      "kind": "mcp",
+      "channel": "system",
+      "purpose": "Each connected server's own instructions, wrapped per server, with a line saying to call it through `execute` under its namespace.",
+      "when": [{ "toggle": "mcp_servers", "is": true }],
+      "tokens": { "value": 300, "basis": "estimated", "scalesWith": "instructions text supplied by MCP servers" },
+      "cache": "session",
+      "excerpt": "<mcp_instructions>",
+      "confidence": "verified",
+      "evidence": [{ "path": "packages/core/src/mcp/instructions.ts", "symbol": "<mcp_instructions>" }]
+    },
+    {
+      "id": "references",
+      "label": "Project references",
+      "kind": "memory",
+      "channel": "system",
+      "purpose": "Configured reference directories. With home_memory on, it carries the agent's personal workspace shared across projects (memory, docs, scripts and its own skills) and how to use it. Nothing in it is loaded automatically.",
+      "when": [{ "toggle": "home_memory", "is": true }],
+      "tokens": { "value": 220, "basis": "estimated", "scalesWith": "number of configured references" },
+      "cache": "session",
+      "excerpt": "Project references provide additional directories that can be accessed when relevant.",
+      "confidence": "verified",
+      "evidence": [
+        { "path": "packages/core/src/reference/instructions.ts", "symbol": "available_references" },
+        { "path": "packages/core/src/plugin/home-memory.ts", "symbol": "Your personal workspace for helping this user across all projects and sessions." }
+      ]
+    },
+    {
+      "id": "skills",
+      "label": "Available skills",
+      "kind": "skills",
+      "channel": "system",
+      "purpose": "Ids, names and descriptions of permitted skills; the body is fetched with the skill tool.",
+      "when": [{ "toggle": "skills", "is": true }],
+      "tokens": { "value": 250, "basis": "estimated", "scalesWith": "number of skills and description length" },
+      "cache": "session",
+      "excerpt": "Use the skill tool to load a skill when a task matches its description.",
+      "confidence": "verified",
+      "evidence": [{ "path": "packages/core/src/skill/instructions.ts", "symbol": "available_skills" }]
+    },
+    {
+      "id": "agents-md",
+      "label": "AGENTS.md / CLAUDE.md",
+      "kind": "project_instructions",
+      "channel": "system",
+      "purpose": "Discovered instruction files in render order (global, then project nearest to farthest), each headed by its path. CLAUDE.md counts only where no AGENTS.md exists.",
+      "when": [{ "toggle": "project_instructions", "is": true }],
+      "tokens": { "value": 1500, "basis": "estimated", "scalesWith": "size of AGENTS.md files" },
+      "cache": "session",
+      "excerpt": "Instructions from: ${file.path}",
+      "confidence": "verified",
+      "evidence": [
+        { "path": "packages/core/src/instruction-discovery.ts", "symbol": "CLAUDE.md stands in for AGENTS.md in a directory that has none." },
+        { "path": "packages/core/src/config/plugin/instruction.ts" }
+      ]
+    },
+    {
+      "id": "date-env",
+      "label": "Date + <env>",
+      "kind": "environment",
+      "channel": "system",
+      "purpose": "Built-in sources core/date and core/environment: working directory, workspace root, git yes/no, platform, preferred temp directory. Rendered from the epoch's stored values, so a new day becomes a delta message rather than a prefix rewrite.",
+      "variants": [
+        { "when": [{ "toggle": "git_repo", "is": false }], "label": "Not a git repo", "tokens": { "value": 110, "basis": "estimated" } }
+      ],
+      "tokens": { "value": 110, "basis": "estimated" },
+      "cache": "session",
+      "cacheBreakpoint": "system-tail",
+      "breakpointWhen": [{"toggle": "model_family", "is": ["anthropic"]}],
+      "excerpt": "Here is some useful information about the environment you are running in:",
+      "confidence": "verified",
+      "evidence": [{ "path": "packages/core/src/instructions/builtins.ts", "symbol": "Is directory a git repo" }]
+    },
+    {
+      "id": "instruction-entries",
+      "label": "API-managed entries",
+      "kind": "project_instructions",
+      "channel": "system",
+      "purpose": "Keyed per-session entries a client writes over HTTP, each a separate hashed source. This is how a driver can add standing instructions without touching the user's prompt.",
+      "when": [{ "toggle": "instruction_entries", "is": true }],
+      "tokens": { "value": 300, "basis": "estimated", "scalesWith": "number and size of entries a client set" },
+      "cache": "session",
+      "cacheBreakpoint": "system-tail",
+      "breakpointWhen": [{"toggle": "model_family", "is": ["anthropic"]}],
+      "confidence": "verified",
+      "evidence": [
+        { "path": "packages/core/src/session/instruction-entry.ts", "symbol": "InstructionEntry.load" },
+        { "path": "packages/protocol/src/groups/session.ts", "symbol": "/instructions/entries" }
+      ]
+    },
+    {
+      "id": "plan-reminder",
+      "label": "Plan mode rules",
+      "kind": "mode",
+      "channel": "system",
+      "purpose": "The plan agent's instructions, rendered as the last instruction source (core/agent) at the end of the baseline: discuss the plan, ask with the question tool, write only plan files in its directory, change nothing else. The base prompt does not change, so entering or leaving Plan mid-session is an instruction update.",
+      "when": [{ "toggle": "plan_mode", "is": true }],
+      "tokens": { "value": 130, "basis": "estimated" },
+      "cache": "session",
+      "cacheBreakpoint": "system-tail",
+      "breakpointWhen": [{"toggle": "model_family", "is": ["anthropic"]}],
+      "excerpt": "You are in Plan mode. Share and discuss the plan in the conversation",
+      "confidence": "verified",
+      "evidence": [
+        { "path": "packages/core/src/plugin/plan.ts", "symbol": "item.instructions = { selected: selected(directory), unselected }" },
+        { "path": "packages/core/src/session/context.ts", "symbol": "AgentInstructions.make(agent.info)" },
+        { "commit": "30ef864fe7", "note": "agent instructions, used for Plan mode, 2026-11-23" }
+      ]
+    },
+    {
+      "id": "worktree-hint",
+      "label": "Worktree hint",
+      "kind": "tool_guidance",
+      "channel": "system",
+      "purpose": "A separate system part pushed last by the opencode tools plugin, so it is the last system part and carries the second system breakpoint.",
+      "when": [{ "toggle": "custom_agent_prompt", "is": false }],
+      "tokens": { "value": 60, "basis": "estimated" },
+      "cache": "global",
+      "cacheBreakpoint": "system-tail",
+      "breakpointWhen": [{"toggle": "model_family", "is": ["anthropic"]}],
+      "excerpt": "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider using `execute` to call `tools.opencode.session.move` and make the worktree the session's working directory.",
+      "confidence": "verified",
+      "evidence": [
+        { "path": "packages/core/src/tool/plugin/opencode.ts", "symbol": "event.system.push(SystemPart.make(text))" },
+        { "path": "packages/ai/src/cache-policy.ts", "symbol": "markSystemBoundaries" }
+      ]
+    },
+    {
+      "id": "user-message",
+      "label": "User prompt",
+      "kind": "user_input",
+      "channel": "user",
+      "purpose": "The delivered inbox item: invoked skill contents first, then the text, then attachments (text files inlined, images and PDFs as media). For a subagent this is the parent's prompt.",
+      "tokens": { "value": 60, "basis": "estimated", "scalesWith": "the user's text and attachments" },
+      "cache": "turn",
+      "cacheBreakpoint": true,
+      "breakpointWhen": [{"toggle": "model_family", "is": ["anthropic"]}],
+      "confidence": "verified",
+      "evidence": [
+        { "path": "packages/core/src/session/runner/to-llm-message.ts", "symbol": "userAttachmentContent" },
+        { "path": "packages/ai/src/cache-policy.ts", "symbol": "messages: { tail: 1 }" }
+      ]
+    }
+  ],
+  "turn": [
+    {
+      "id": "instruction-update",
+      "label": "Instruction delta",
+      "kind": "reminder",
+      "channel": "inline-system",
+      "trigger": "Before an attempt, a source's hash differs from the stored value: AGENTS.md edited, date rolled over, skills or MCP servers changed, Code Mode catalog changed, a driver changed an entry, or the agent switched. Text is frozen in the durable event.",
+      "purpose": "Keeps the baseline byte-stable. Changes render once as a chronological system message, as a diff when that is shorter than restating the file. Routes without a native mid-conversation system role get XML-escaped <system-update> user text.",
+      "tokens": { "value": 150, "basis": "estimated", "scalesWith": "size of the change" },
+      "excerpt": "The instructions from ${after.path} changed. Here's the diff:",
+      "confidence": "verified",
+      "evidence": [
+        { "path": "packages/core/src/instruction-discovery.ts", "symbol": "renderUpdate" },
+        { "path": "packages/core/src/session/instruction-state.ts" },
+        { "path": "packages/ai/src/protocols/shared.ts", "symbol": "wrapSystemUpdate" }
+      ]
+    },
+    {
+      "id": "plan-switch",
+      "label": "Enter/leave Plan",
+      "kind": "mode",
+      "channel": "inline-system",
+      "trigger": "The session's agent changes to or from plan (or any agent with instructions), so the core/agent instruction source has a new value at the next boundary.",
+      "purpose": "Mode change as an instruction delta, never a system-prompt edit: entering sends the plan rules, leaving sends a short note that they no longer apply, and a switch between two agents with instructions sends both in one update.",
+      "tokens": { "value": 130, "basis": "estimated", "scalesWith": "entering sends the agent's full rules; leaving sends one short note" },
+      "excerpt": "You are no longer the Plan agent, so you are NO LONGER in Plan mode. The previous Plan restrictions no longer apply.",
+      "confidence": "verified",
+      "evidence": [
+        { "path": "packages/core/src/instructions/agent.ts", "symbol": "One key for every agent: switching between two agents with instructions is one update." },
+        { "path": "packages/core/src/plugin/plan.ts", "symbol": "You are no longer the Plan agent, so you are NO LONGER in Plan mode." }
+      ]
+    },
+    {
+      "id": "background-result",
+      "label": "<background-result>",
+      "kind": "reminder",
+      "channel": "user",
+      "trigger": "A background shell command, backgrounded Code Mode program, subagent child (each time it goes idle), or image or video job finishes.",
+      "purpose": "Wakes the session with the result as harness input; the base prompt tells the model it is not the user speaking.",
+      "tokens": { "value": 200, "basis": "estimated", "scalesWith": "output of the finished job" },
+      "excerpt": "You will receive a <background-result kind=\"subagent\"> message when it goes idle, and again after each later round of work.",
+      "confidence": "verified",
+      "evidence": [
+        { "path": "packages/core/src/session/background-result.ts" },
+        { "path": "packages/core/src/codemode/job.ts", "symbol": "kind=\"codemode\"" },
+        { "path": "packages/core/src/session/runner/prompt/system.txt", "symbol": "They are not the user speaking" },
+        { "path": "packages/core/src/tool/plugin/subagent.ts", "symbol": "backgroundResult" }
+      ]
+    },
+    {
+      "id": "user-shell",
+      "label": "User shell command",
+      "kind": "history",
+      "channel": "user",
+      "trigger": "The user runs a shell command from the client.",
+      "purpose": "Command and output enter context as a user message (background ones only via their completion notice).",
+      "tokens": { "value": 300, "basis": "estimated", "scalesWith": "command output" },
+      "excerpt": "The following shell command was executed by the user:",
+      "confidence": "verified",
+      "evidence": [{ "path": "packages/core/src/session/runner/to-llm-message.ts", "symbol": "The following shell command was executed by the user" }]
+    },
+    {
+      "id": "location-switched",
+      "label": "Working directory moved",
+      "kind": "environment",
+      "channel": "user",
+      "trigger": "The session is moved to another directory or worktree (session.move, often via tools.opencode.session.move).",
+      "purpose": "Tells the model the cwd changed; the environment instruction source then produces its own delta.",
+      "tokens": { "value": 20, "basis": "estimated" },
+      "excerpt": "The working directory has been changed to ${message.location.directory}.",
+      "confidence": "verified",
+      "evidence": [{ "path": "packages/core/src/session/runner/to-llm-message.ts", "symbol": "location-switched" }]
+    },
+    {
+      "id": "output-limit",
+      "label": "Output-limit continuation",
+      "kind": "reminder",
+      "channel": "user",
+      "trigger": "A response stops for length; at most two continuations in a row before the Step fails.",
+      "purpose": "Synthetic input asking for smaller pieces.",
+      "tokens": { "value": 35, "basis": "estimated" },
+      "excerpt": "Your last response hit the output token limit (stop reason: length). Do not apologize, recap, or repeat yourself. Break the remaining work into smaller pieces.",
+      "confidence": "verified",
+      "evidence": [{ "path": "packages/core/src/session/runner/llm.ts", "symbol": "CONTINUE_AFTER_OUTPUT_LIMIT" }]
+    },
+    {
+      "id": "max-steps",
+      "label": "Max steps reached",
+      "kind": "reminder",
+      "channel": "history",
+      "trigger": "An agent with a `steps` limit reaches it.",
+      "purpose": "Appended as an assistant-role message, not persisted. Tool schemas and tool choice stay as they were, so the cached prefix survives; any tool call on this step is refused and the turn ends.",
+      "tokens": { "value": 25, "basis": "estimated" },
+      "excerpt": "This is your last step: tools won't run. Reply with what you did, what's left, and what to do next.",
+      "confidence": "verified",
+      "evidence": [
+        { "path": "packages/core/src/session/runner/llm.ts", "symbol": "MAX_STEPS_PROMPT" },
+        { "path": "packages/core/src/session/runner/step.ts", "symbol": "Tools are disabled on the last step." }
+      ]
+    },
+    {
+      "id": "image-removed",
+      "label": "Old images stubbed",
+      "kind": "reminder",
+      "channel": "history",
+      "trigger": "Inline images in the request exceed 25 MiB; the oldest are replaced until 15 MiB remain, so the cut moves only every ~10 MiB. Audio and video have their own budget (60 MiB or 4 clips, cut to 30 MiB or 2), and a provider's media-count or size rejection teaches tighter bounds.",
+      "purpose": "Bounds request size while keeping the replaced prefix stable between cuts.",
+      "tokens": { "value": 45, "basis": "estimated" },
+      "excerpt": "[This image was removed to reduce the request size and is no longer visible.",
+      "confidence": "verified",
+      "evidence": [{ "path": "packages/core/src/session/model-request.ts", "symbol": "boundMedia" }]
+    },
+    {
+      "id": "restart-continuation",
+      "label": "Server restarted",
+      "kind": "reminder",
+      "channel": "user",
+      "trigger": "Startup recovery resumes a session whose write-ahead execution claim was never released.",
+      "purpose": "Durable synthetic input so the resumed turn does not redo finished work.",
+      "tokens": { "value": 25, "basis": "estimated" },
+      "excerpt": "The server restarted while you were working. Continue from where you left off without repeating completed work.",
+      "confidence": "verified",
+      "evidence": [{ "path": "packages/core/src/session/execution/restart.ts", "symbol": "CONTINUE_AFTER_SERVER_RESTART" }]
+    }
+  ],
+  "compaction": [
+    { "target": "Tool schemas", "ref": "tools-direct", "fate": "kept", "detail": "Rebuilt from the registry every Step regardless; compaction does not touch them.", "confidence": "verified", "evidence": [{ "path": "packages/core/src/session/runner/llm.ts", "symbol": "baseTranscript" }] },
+    { "target": "Base system prompt", "ref": "base-prompt", "fate": "kept", "detail": "system[0] is regenerated per request from the agent and model; unchanged by compaction.", "confidence": "verified", "evidence": [{ "path": "packages/core/src/session/model-request.ts", "symbol": "baseTranscript" }] },
+    { "target": "Instruction baseline", "ref": "agents-md", "fate": "rebuilt", "detail": "session.compaction.ended starts a new instruction epoch: current stored values become the baseline, without re-reading sources.", "confidence": "verified", "evidence": [{ "path": "specs/v2/session.md", "symbol": "An instruction epoch spans completed compactions" }] },
+    { "target": "Instruction deltas", "ref": "instruction-update", "fate": "dropped", "detail": "Earlier chronological updates fall behind the boundary; their effect is now in the rebuilt baseline.", "confidence": "inferred", "evidence": [{ "path": "specs/v2/session.md", "symbol": "making current values initial" }] },
+    { "target": "Older conversation", "fate": "summarized", "detail": "Folded into a structured summary (template plus rules that preserve exact paths, commands, errors and workflow state), delivered as one <conversation-checkpoint> user message. The full transcript stays durable in SQLite.", "confidence": "verified", "evidence": [{ "path": "packages/core/src/session/compaction.ts", "symbol": "SUMMARY_RULES" }, { "path": "packages/core/src/session/runner/to-llm-message.ts", "symbol": "conversation-checkpoint" }] },
+    { "target": "Recent ~15k tokens", "fate": "reattached", "detail": "The newest messages within `keep` (15,000 tokens) are serialized as text in <recent-context> beside the summary, not replayed as original messages. A swapped-in background summary keeps everything after it instead, up to 40% of the budget.", "confidence": "verified", "evidence": [{ "path": "packages/core/src/session/compaction.ts", "symbol": "keep: 15_000" }, { "path": "packages/core/src/session/compaction.ts", "symbol": "PRECOMPUTED_TAIL_SHARE" }, { "path": "packages/core/src/session/runner/to-llm-message.ts", "symbol": "recent-context" }] },
+    { "target": "Plan mode rules", "ref": "plan-reminder", "fate": "rebuilt", "detail": "An instruction source like the others: the new epoch after compaction makes the current agent's rules part of the rebuilt baseline. The earlier hook that re-inserted a reminder after each compaction is gone.", "confidence": "verified", "evidence": [{ "path": "specs/v2/session.md", "symbol": "making current values initial" }, { "path": "packages/core/src/session/context.ts", "symbol": "AgentInstructions.make(agent.info)" }] },
+    { "target": "Provider continuation state", "fate": "dropped", "detail": "Provider-native continuation state (such as response chaining) does not cross the compaction boundary. Opt-in native compaction instead replays the provider's own replacement window.", "confidence": "verified", "evidence": [{ "path": "specs/v2/session.md", "symbol": "provider-native continuation state does not cross that boundary" }, { "path": "packages/core/src/session/runner/to-llm-message.ts", "symbol": "decodeNativeWindow" }] }
+  ],
+  "idle": [
+    {
+      "action": "keep-warm",
+      "on": false,
+      "trigger": "At 90% of the model's cache TTL, for 30 minutes after the last request, when warming is turned on",
+      "limit": "Top-level sessions only; stops after a ping that writes more than it reads",
+      "detail": "Off by default. When turned on it sends a fixed keep-alive prompt through the session rather than a capped replay of the last request.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/schema/src/config.ts",
+          "symbol": "Keep recently active sessions warm with transient model requests (default: false)"
+        },
+        {
+          "path": "packages/core/src/plugin/warming.ts",
+          "symbol": "duration: Duration.minutes(30)"
+        }
+      ]
+    },
+    {
+      "action": "compact",
+      "on": false,
+      "trigger": "At 90% of a cache TTL of 30 minutes or more, for idle sessions of 200,000+ tokens, when the flag is on",
+      "limit": "One summary, used only when the session resumes after the cache expired",
+      "detail": "Off by default in every build. The summary is prepared in the background and swapped in on the first prompt after expiry.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/schema/src/config/flag.ts",
+          "symbol": "Off by default in every build."
+        },
+        {
+          "path": "packages/core/src/session/compaction.ts",
+          "symbol": "if (promptTokens(anchor.tokens) < 200_000) return"
+        }
+      ]
+    }
+  ]
+}

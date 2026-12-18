@@ -1,0 +1,1437 @@
+{
+  "harness": "claude-code",
+  "basis": "capture",
+  "capture": {
+    "version": "2.1.348",
+    "date": "2026-12-15",
+    "method": "Differential captures of the shipped CLI (scripts/capture/claude-code.sh). Every variant except direct was re-run at 2.1.348 on 2026-12-15 against a local stand-in for the Messages API with an isolated home, config and git identity and an API key. The direct variant is one real request on a Claude login at 2.1.328 on 2026-11-23, written to disk by Claude Code's own OTEL_LOG_RAW_API_BODIES logging; it was not repeated, so what cites it describes 2.1.328. Sizes are captured characters ÷ 4; a size within one token of the 2.1.328 value, or differing only by the length of the throwaway project path, was kept."
+  },
+  "summary": "Claude Code keeps its system prompt short and stable and moves everything session-specific into the conversation. CLAUDE.md, git status and attribution go in system reminders in the first user turn; environment, subagents, skills, MCP instructions and the permission mode go in a system-role message placed after it. In the one direct capture (2.1.328, a Claude login) the opening of the system prompt is cached with scope global, shared across users, and every marker lasts an hour; behind a gateway the identity line gets its own marker instead.",
+  "cacheMinimum": {
+    "tokens": 512,
+    "evidence": [
+      {
+        "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching#cache-limitations",
+        "note": "512 tokens for current Claude models on the Claude API"
+      }
+    ]
+  },
+  "toggles": [
+    {
+      "id": "connection",
+      "label": "Connection",
+      "description": "Straight to Anthropic's API on a Claude login, or through a gateway or proxy (a custom base URL). Claude Code's docs say caching differs behind a gateway, and the captures confirm it.",
+      "options": [
+        "direct",
+        "gateway"
+      ],
+      "default": "direct",
+      "cacheDomain": true
+    },
+    {
+      "id": "surface",
+      "label": "Surface",
+      "description": "Interactive terminal session, or headless (claude -p, the Agent SDK).",
+      "options": [
+        "interactive",
+        "headless"
+      ],
+      "default": "interactive",
+      "generic": "non_interactive",
+      "genericValue": "headless"
+    },
+    {
+      "id": "permission_mode",
+      "label": "Permission mode",
+      "description": "How tool calls get approved. Interactive sessions now start in auto mode; headless runs start in default mode.",
+      "options": [
+        "default",
+        "auto",
+        "plan",
+        "bypass"
+      ],
+      "default": "auto",
+      "generic": "plan_mode",
+      "genericValue": "plan"
+    },
+    {
+      "id": "model",
+      "label": "Model",
+      "description": "Which Claude model runs the session.",
+      "options": [
+        "opus",
+        "sonnet",
+        "haiku"
+      ],
+      "default": "opus",
+      "cacheDomain": true
+    },
+    {
+      "id": "system_prompt",
+      "label": "System prompt flag",
+      "description": "Leave the system prompt alone, add to it with --append-system-prompt, or replace it with --system-prompt.",
+      "options": [
+        "default",
+        "append",
+        "replace"
+      ],
+      "default": "default",
+      "generic": "custom_system_prompt",
+      "genericValue": "replace"
+    },
+    {
+      "id": "claude_md",
+      "label": "CLAUDE.md present",
+      "description": "The project has a CLAUDE.md.",
+      "default": true,
+      "generic": "project_instructions"
+    },
+    {
+      "id": "git_repo",
+      "label": "Inside a git repo",
+      "description": "The working directory is a git repository.",
+      "default": true,
+      "generic": "git_repo"
+    },
+    {
+      "id": "mcp_servers",
+      "label": "MCP server connected",
+      "description": "One MCP server with a tool and server instructions is configured.",
+      "default": false,
+      "generic": "mcp_servers"
+    },
+    {
+      "id": "auto_memory",
+      "label": "Auto-memory on",
+      "description": "The persistent memory directory is enabled (the default).",
+      "default": true,
+      "generic": "memory"
+    },
+    {
+      "id": "output_style",
+      "label": "Output style set",
+      "description": "A non-default output style (Explanatory) is selected.",
+      "default": false
+    }
+  ],
+  "request": [
+    {
+      "id": "builtin-tools",
+      "label": "Built-in tool schemas",
+      "kind": "tool_schemas",
+      "channel": "tools",
+      "purpose": "Eleven built-in tools (Agent, Bash, Edit, ListAgents, Read, ReportFindings, ScheduleWakeup, Skill, ToolSearch, Workflow, Write) plus a deferred placeholder that keeps on-demand tool loading active. Tools lead the cached prefix and carry no cache marker of their own.",
+      "tokens": {
+        "value": 7627,
+        "basis": "measured"
+      },
+      "cache": "global",
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "surface",
+              "is": "headless"
+            },
+            {
+              "toggle": "permission_mode",
+              "is": [
+                "default",
+                "plan"
+              ]
+            }
+          ],
+          "label": "Headless, default or plan mode: longer Agent and Bash",
+          "tokens": {
+            "value": 7913,
+            "basis": "measured"
+          }
+        },
+        {
+          "when": [
+            {
+              "toggle": "surface",
+              "is": "headless"
+            }
+          ],
+          "label": "Headless: longer Agent and Bash descriptions",
+          "tokens": {
+            "value": 7835,
+            "basis": "measured"
+          }
+        }
+      ],
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        },
+        {
+          "capture": "default"
+        },
+        {
+          "capture": "auto-mode",
+          "note": "Bash description is shorter in auto and bypass modes than in default mode"
+        },
+        {
+          "capture": "plan-mode",
+          "note": "at 2.1.348 plan mode keeps the default-mode Bash description"
+        }
+      ]
+    },
+    {
+      "id": "ask-user-question",
+      "label": "AskUserQuestion tool",
+      "kind": "tool_schemas",
+      "channel": "tools",
+      "purpose": "A structured multiple-choice question tool, offered only when a person is at the terminal to answer it.",
+      "when": [
+        {
+          "toggle": "surface",
+          "is": "interactive"
+        }
+      ],
+      "tokens": {
+        "value": 1062,
+        "basis": "measured"
+      },
+      "cache": "global",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive",
+          "note": "absent from every headless capture"
+        }
+      ]
+    },
+    {
+      "id": "billing-header",
+      "label": "Attribution header",
+      "kind": "identity",
+      "channel": "system",
+      "purpose": "A first system block naming the CLI version and entrypoint (cli or sdk-cli). It has no cache marker but sits inside the first cached segment, so it changes only with the version or surface.",
+      "tokens": {
+        "value": 18,
+        "basis": "measured"
+      },
+      "cache": "global",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        },
+        {
+          "capture": "default"
+        },
+        {
+          "capture": "direct",
+          "note": "2.1.328"
+        }
+      ],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "connection",
+              "is": "direct"
+            }
+          ],
+          "label": "Direct: longer attribution header",
+          "tokens": {
+            "value": 48,
+            "basis": "measured"
+          }
+        }
+      ]
+    },
+    {
+      "id": "identity",
+      "label": "Identity line",
+      "kind": "identity",
+      "channel": "system",
+      "purpose": "One sentence saying what the agent is. Behind a gateway it gets its own cache marker; on a direct connection it rides inside the first cached segment.",
+      "tokens": {
+        "value": 14,
+        "basis": "measured"
+      },
+      "cache": "global",
+      "cacheBreakpoint": true,
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "surface",
+              "is": "headless"
+            },
+            {
+              "toggle": "system_prompt",
+              "is": "append"
+            }
+          ],
+          "label": "Headless + appended prompt: Claude Code in the Agent SDK",
+          "tokens": {
+            "value": 24,
+            "basis": "measured"
+          }
+        },
+        {
+          "when": [
+            {
+              "toggle": "surface",
+              "is": "headless"
+            }
+          ],
+          "label": "Headless: a Claude agent built on the Agent SDK",
+          "tokens": {
+            "value": 16,
+            "basis": "measured"
+          }
+        }
+      ],
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        },
+        {
+          "capture": "default"
+        },
+        {
+          "capture": "append-prompt"
+        },
+        {
+          "capture": "custom-prompt",
+          "note": "identity line kept when --system-prompt replaces the rest"
+        },
+        {
+          "capture": "direct",
+          "note": "no cache marker on the identity line (2.1.328)"
+        }
+      ],
+      "breakpointWhen": [
+        {
+          "toggle": "connection",
+          "is": "gateway"
+        }
+      ]
+    },
+    {
+      "id": "role-and-policy",
+      "label": "Role and security policy",
+      "kind": "behavior",
+      "channel": "system",
+      "purpose": "Opens the main system block: the agent's working stance toward the user's goals and the security-testing policy.",
+      "when": [
+        {
+          "toggle": "system_prompt",
+          "is": [
+            "default",
+            "append"
+          ]
+        }
+      ],
+      "tokens": {
+        "value": 139,
+        "basis": "measured"
+      },
+      "cache": "global",
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "output_style",
+              "is": true
+            }
+          ],
+          "label": "Output style set: the opening line defers to the style",
+          "tokens": {
+            "value": 148,
+            "basis": "measured"
+          }
+        }
+      ],
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        },
+        {
+          "capture": "output-style"
+        }
+      ]
+    },
+    {
+      "id": "harness-mechanics",
+      "label": "Harness mechanics",
+      "kind": "tool_guidance",
+      "channel": "system",
+      "purpose": "How the terminal renders output, what permission prompts and denials mean, how system reminders and hooks arrive, and how to prefer dedicated tools. In the direct capture (2.1.328) the opening of the system prompt through this section is its own block, cached with a one-hour lifetime and scope global, so it is shared across users.",
+      "when": [
+        {
+          "toggle": "system_prompt",
+          "is": [
+            "default",
+            "append"
+          ]
+        }
+      ],
+      "tokens": {
+        "value": 366,
+        "basis": "measured"
+      },
+      "cache": "global",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        },
+        {
+          "capture": "direct",
+          "note": "2.1.328: system block of about 2,000 characters marked ephemeral, 1h, scope global"
+        }
+      ],
+      "cacheBreakpoint": true,
+      "breakpointWhen": [
+        {
+          "toggle": "connection",
+          "is": "direct"
+        }
+      ]
+    },
+    {
+      "id": "care-and-privacy",
+      "label": "Care, privacy, pronouns",
+      "kind": "safety",
+      "channel": "system",
+      "purpose": "Confirm hard-to-reverse or outward-facing actions, keep the user's details out of requests to outside services, and default to neutral pronouns.",
+      "when": [
+        {
+          "toggle": "system_prompt",
+          "is": [
+            "default",
+            "append"
+          ]
+        }
+      ],
+      "tokens": {
+        "value": 325,
+        "basis": "measured"
+      },
+      "cache": "global",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        }
+      ]
+    },
+    {
+      "id": "session-guidance",
+      "label": "Session-specific guidance",
+      "kind": "tool_guidance",
+      "channel": "system",
+      "purpose": "Surface-dependent tips, such as how to run an interactive shell command or invoke a skill.",
+      "when": [
+        {
+          "toggle": "system_prompt",
+          "is": [
+            "default",
+            "append"
+          ]
+        }
+      ],
+      "tokens": {
+        "value": 106,
+        "basis": "measured"
+      },
+      "cache": "global",
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "surface",
+              "is": "headless"
+            }
+          ],
+          "label": "Headless: skills tip only",
+          "tokens": {
+            "value": 41,
+            "basis": "measured"
+          }
+        }
+      ],
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        },
+        {
+          "capture": "default"
+        }
+      ]
+    },
+    {
+      "id": "memory-instructions",
+      "label": "Auto-memory instructions",
+      "kind": "memory",
+      "channel": "system",
+      "purpose": "Where the persistent memory directory lives and how to write, index and revise memories. It names a per-project path, which makes the main system block session-specific.",
+      "when": [
+        {
+          "toggle": "system_prompt",
+          "is": [
+            "default",
+            "append"
+          ]
+        },
+        {
+          "toggle": "auto_memory",
+          "is": true
+        }
+      ],
+      "tokens": {
+        "value": 554,
+        "basis": "measured"
+      },
+      "cache": "session",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        },
+        {
+          "capture": "no-memory",
+          "note": "section disappears with auto-memory disabled"
+        }
+      ]
+    },
+    {
+      "id": "model-family",
+      "label": "Model family and products",
+      "kind": "environment",
+      "channel": "system",
+      "purpose": "Current Claude model IDs and the surfaces Claude Code ships on, so the agent can answer and build with up-to-date names.",
+      "when": [
+        {
+          "toggle": "system_prompt",
+          "is": [
+            "default",
+            "append"
+          ]
+        }
+      ],
+      "tokens": {
+        "value": 155,
+        "basis": "measured"
+      },
+      "cache": "global",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        }
+      ]
+    },
+    {
+      "id": "context-and-pacing",
+      "label": "Context management and pacing",
+      "kind": "behavior",
+      "channel": "system",
+      "purpose": "Explains that long conversations get summarized, and tells the agent to act once it has enough information rather than re-deriving settled facts.",
+      "when": [
+        {
+          "toggle": "system_prompt",
+          "is": [
+            "default",
+            "append"
+          ]
+        }
+      ],
+      "tokens": {
+        "value": 139,
+        "basis": "measured"
+      },
+      "cache": "global",
+      "cacheBreakpoint": "main-system",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        }
+      ]
+    },
+    {
+      "id": "model-guidance",
+      "label": "Model-specific guidance",
+      "kind": "behavior",
+      "channel": "system",
+      "purpose": "Extra behavioral guidance that depends on the model: a short note for Opus, and for Haiku several paragraphs on effort, ending turns, when to ask, and partial progress, plus a token budget.",
+      "when": [
+        {
+          "toggle": "system_prompt",
+          "is": [
+            "default",
+            "append"
+          ]
+        },
+        {
+          "toggle": "model",
+          "is": [
+            "opus",
+            "haiku"
+          ]
+        }
+      ],
+      "tokens": {
+        "value": 66,
+        "basis": "measured"
+      },
+      "cache": "global",
+      "cacheBreakpoint": "main-system",
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "model",
+              "is": "haiku"
+            }
+          ],
+          "label": "Haiku: effort, turn-ending and budget guidance",
+          "tokens": {
+            "value": 710,
+            "basis": "measured"
+          }
+        }
+      ],
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        },
+        {
+          "capture": "sonnet",
+          "note": "absent for Sonnet"
+        },
+        {
+          "capture": "haiku"
+        }
+      ]
+    },
+    {
+      "id": "appended-prompt",
+      "label": "Appended system prompt",
+      "kind": "behavior",
+      "channel": "system",
+      "purpose": "Text from --append-system-prompt, added at the end of the main system block.",
+      "when": [
+        {
+          "toggle": "system_prompt",
+          "is": "append"
+        }
+      ],
+      "tokens": {
+        "value": 6,
+        "basis": "measured",
+        "scalesWith": "length of the appended text"
+      },
+      "cache": "session",
+      "cacheBreakpoint": "main-system",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "append-prompt"
+        }
+      ]
+    },
+    {
+      "id": "custom-prompt",
+      "label": "Replacement system prompt",
+      "kind": "behavior",
+      "channel": "system",
+      "purpose": "Text from --system-prompt replaces the whole main system block. The identity line and tool schemas stay, and the git status reminder is dropped.",
+      "when": [
+        {
+          "toggle": "system_prompt",
+          "is": "replace"
+        }
+      ],
+      "tokens": {
+        "value": 6,
+        "basis": "measured",
+        "scalesWith": "length of the replacement prompt"
+      },
+      "cache": "session",
+      "cacheBreakpoint": "main-system",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "custom-prompt"
+        }
+      ]
+    },
+    {
+      "id": "instructions-reminder",
+      "label": "CLAUDE.md reminder",
+      "kind": "project_instructions",
+      "channel": "user",
+      "purpose": "Project and user instruction files, wrapped in a system reminder at the top of the first user turn rather than in the system prompt.",
+      "when": [
+        {
+          "toggle": "claude_md",
+          "is": true
+        }
+      ],
+      "tokens": {
+        "value": 114,
+        "basis": "measured",
+        "scalesWith": "size of CLAUDE.md files"
+      },
+      "cache": "session",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        },
+        {
+          "capture": "no-claude-md"
+        }
+      ]
+    },
+    {
+      "id": "git-status",
+      "label": "Git status snapshot",
+      "kind": "environment",
+      "channel": "user",
+      "purpose": "Branch, main branch, status and recent commits, taken once at session start and labeled as a snapshot that will not update.",
+      "when": [
+        {
+          "toggle": "git_repo",
+          "is": true
+        },
+        {
+          "toggle": "system_prompt",
+          "is": [
+            "default",
+            "append"
+          ]
+        }
+      ],
+      "tokens": {
+        "value": 141,
+        "basis": "measured"
+      },
+      "cache": "session",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        },
+        {
+          "capture": "no-git"
+        },
+        {
+          "capture": "custom-prompt",
+          "note": "dropped with a replacement prompt"
+        }
+      ]
+    },
+    {
+      "id": "attribution",
+      "label": "Commit attribution reminder",
+      "kind": "behavior",
+      "channel": "user",
+      "purpose": "Which trailer lines to add to commits and pull requests the agent creates.",
+      "tokens": {
+        "value": 145,
+        "basis": "measured"
+      },
+      "cache": "global",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        }
+      ]
+    },
+    {
+      "id": "user-message",
+      "label": "Your message",
+      "kind": "user_input",
+      "channel": "user",
+      "purpose": "What the user typed, after the reminders in the same turn.",
+      "tokens": {
+        "value": 1,
+        "basis": "measured",
+        "scalesWith": "length of the message"
+      },
+      "cache": "turn",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "label": "Environment",
+      "kind": "environment",
+      "channel": "inline-system",
+      "purpose": "Working directory, git status flag, platform, shell and OS. It starts a system-role message placed after the first user message, so session details stay out of the system prompt proper.",
+      "tokens": {
+        "value": 209,
+        "basis": "measured"
+      },
+      "cache": "session",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        }
+      ]
+    },
+    {
+      "id": "model-identity",
+      "label": "Model identity",
+      "kind": "environment",
+      "channel": "inline-system",
+      "purpose": "Which model is running, its exact ID, and its knowledge cutoff.",
+      "tokens": {
+        "value": 31,
+        "basis": "measured"
+      },
+      "cache": "session",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        },
+        {
+          "capture": "sonnet"
+        },
+        {
+          "capture": "haiku"
+        }
+      ]
+    },
+    {
+      "id": "output-style",
+      "label": "Output style",
+      "kind": "output_style",
+      "channel": "inline-system",
+      "purpose": "The selected output style's instructions (here Explanatory), plus a closing reminder to follow it.",
+      "when": [
+        {
+          "toggle": "output_style",
+          "is": true
+        }
+      ],
+      "tokens": {
+        "value": 287,
+        "basis": "measured"
+      },
+      "cache": "session",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "output-style"
+        }
+      ]
+    },
+    {
+      "id": "deferred-tools",
+      "label": "Deferred tool names",
+      "kind": "tool_guidance",
+      "channel": "inline-system",
+      "purpose": "Names of tools whose schemas are withheld until fetched with ToolSearch. MCP tools join this list instead of the tool schemas. At 2.1.348 one entry, the MCP task checker, also carries a one-line hint on when to use it.",
+      "tokens": {
+        "value": 147,
+        "basis": "measured",
+        "scalesWith": "number of deferred and MCP tools"
+      },
+      "cache": "session",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        },
+        {
+          "capture": "mcp",
+          "note": "list grows by the MCP tool's name; tool schemas unchanged"
+        }
+      ]
+    },
+    {
+      "id": "agent-types",
+      "label": "Subagent types",
+      "kind": "subagents",
+      "channel": "inline-system",
+      "purpose": "The agent types the Agent tool can launch, with one-line descriptions, and a note to launch independent agents together.",
+      "tokens": {
+        "value": 675,
+        "basis": "measured"
+      },
+      "cache": "session",
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "surface",
+              "is": "headless"
+            }
+          ],
+          "label": "Headless: fewer agent types",
+          "tokens": {
+            "value": 408,
+            "basis": "measured"
+          }
+        }
+      ],
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        },
+        {
+          "capture": "default"
+        }
+      ]
+    },
+    {
+      "id": "mcp-instructions",
+      "label": "MCP server instructions",
+      "kind": "mcp",
+      "channel": "inline-system",
+      "purpose": "Instructions that connected MCP servers provide, one section per server.",
+      "when": [
+        {
+          "toggle": "mcp_servers",
+          "is": true
+        }
+      ],
+      "tokens": {
+        "value": 50,
+        "basis": "measured",
+        "scalesWith": "number of servers and their instructions"
+      },
+      "cache": "session",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "mcp"
+        }
+      ]
+    },
+    {
+      "id": "skills-listing",
+      "label": "Skills listing",
+      "kind": "skills",
+      "channel": "inline-system",
+      "purpose": "Every available skill with its description, so the model can decide when to load one. Bundled skills alone make this the largest session block.",
+      "tokens": {
+        "value": 1613,
+        "basis": "measured",
+        "scalesWith": "number of installed skills"
+      },
+      "cache": "session",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        }
+      ]
+    },
+    {
+      "id": "mode-note",
+      "label": "Permission-mode note",
+      "kind": "mode",
+      "channel": "inline-system",
+      "purpose": "What the current permission mode implies. Auto and bypass add a short note on working through Bash, and auto also tells the agent to stop only the programs it started; plan mode adds a short planning workflow (explore first, ask rather than assume, what the plan file holds, how to end the turn) and forbids edits outside the plan file.",
+      "when": [
+        {
+          "toggle": "permission_mode",
+          "is": [
+            "auto",
+            "bypass",
+            "plan"
+          ]
+        }
+      ],
+      "tokens": {
+        "value": 148,
+        "basis": "measured"
+      },
+      "cache": "session",
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "permission_mode",
+              "is": "plan"
+            }
+          ],
+          "label": "Plan mode: planning workflow",
+          "tokens": {
+            "value": 527,
+            "basis": "measured"
+          }
+        },
+        {
+          "when": [
+            {
+              "toggle": "permission_mode",
+              "is": "bypass"
+            }
+          ],
+          "label": "Bypass permissions note",
+          "tokens": {
+            "value": 123,
+            "basis": "measured"
+          }
+        }
+      ],
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        },
+        {
+          "capture": "auto-mode"
+        },
+        {
+          "capture": "bypass"
+        },
+        {
+          "capture": "plan-mode"
+        }
+      ]
+    },
+    {
+      "id": "date",
+      "label": "Today's date",
+      "kind": "environment",
+      "channel": "inline-system",
+      "purpose": "The date, at the end of the session text. The conversation's cache marker sits here on the first turn, or after any tools added inline.",
+      "tokens": {
+        "value": 7,
+        "basis": "measured"
+      },
+      "cache": "session",
+      "cacheBreakpoint": "session-end",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive"
+        },
+        {
+          "capture": "direct",
+          "note": "2.1.328"
+        }
+      ]
+    },
+    {
+      "id": "mcp-tool-additions",
+      "label": "MCP tools added inline",
+      "kind": "mcp",
+      "channel": "inline-system",
+      "purpose": "In the direct capture (2.1.328), connector or MCP tool definitions arrive as tool_addition blocks inside the session message instead of in the top-level tool list, so adding or removing one never touches the cached tools and system prompt. Seen with three claude.ai connector tools; whether every MCP tool is added this way, rather than deferred by name, is not established.",
+      "when": [
+        {
+          "toggle": "connection",
+          "is": "direct"
+        },
+        {
+          "toggle": "mcp_servers",
+          "is": true
+        }
+      ],
+      "variants": [],
+      "tokens": {
+        "value": 501,
+        "basis": "measured",
+        "scalesWith": "number and size of MCP tool definitions"
+      },
+      "cache": "session",
+      "cacheBreakpoint": "session-end",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "capture": "direct",
+          "note": "2.1.328: three tool_addition blocks; the last carries the cache marker"
+        },
+        {
+          "capture": "mcp",
+          "note": "through a gateway, the demo MCP tool appears only by name in the deferred list"
+        }
+      ]
+    }
+  ],
+  "turn": [
+    {
+      "id": "next-turn",
+      "label": "Next turn appended",
+      "kind": "history",
+      "channel": "history",
+      "trigger": "Each new user message.",
+      "purpose": "The assistant's reply and the new user message are appended; nothing earlier changes, and the last cache marker moves from the session message to the newest user message.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "capture": "interactive",
+          "note": "second turn diffed against the first"
+        }
+      ]
+    },
+    {
+      "id": "changed-file-note",
+      "label": "Changed-file note",
+      "kind": "reminder",
+      "channel": "user",
+      "trigger": "A file Claude edited earlier changes on disk.",
+      "purpose": "Tells the model the file changed so it re-reads before relying on its earlier view. The glossary lists this among the notes delivered as system reminders, inside a user message or, on some models, as a separate system-role message.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/glossary#system-reminder"
+        }
+      ]
+    },
+    {
+      "id": "hook-context",
+      "label": "Hook context",
+      "kind": "reminder",
+      "channel": "user",
+      "trigger": "A hook returns additionalContext, for example on SessionStart, UserPromptSubmit or PostToolUse.",
+      "purpose": "Adds the hook's text to the conversation as a system reminder instead of changing the system prompt.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/glossary#system-reminder"
+        },
+        {
+          "url": "https://code.claude.com/docs/en/hooks#add-context-for-claude"
+        }
+      ]
+    },
+    {
+      "id": "nested-instructions",
+      "label": "Nested CLAUDE.md and path rules",
+      "kind": "project_instructions",
+      "channel": "user",
+      "trigger": "Claude reads, writes or edits a file under a subdirectory with its own CLAUDE.md, or one matching a rule's paths: frontmatter.",
+      "purpose": "Loads instructions only when they become relevant; they enter message history, and the InstructionsLoaded hook fires. The docs do not name the message role; the channel follows Anthropic's statement that updates go in a system reminder in the next user message or tool result.",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/memory#how-claude-md-files-load"
+        },
+        {
+          "url": "https://code.claude.com/docs/en/context-window#what-survives-compaction"
+        },
+        {
+          "url": "https://claude.dev/blog/lessons-from-building-claude-code-prompt-caching-is-everything/",
+          "note": "Use messages for updates"
+        }
+      ]
+    },
+    {
+      "id": "skill-invoked",
+      "label": "Skill body",
+      "kind": "skills",
+      "channel": "user",
+      "trigger": "The user or Claude invokes a skill.",
+      "purpose": "The skill's instructions are injected as a user message at the point of invocation, so nothing earlier in the conversation changes and the cached prefix stays intact.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/prompt-caching#invoking-skills-and-commands",
+          "note": "skills and commands inject their instructions as user messages"
+        },
+        {
+          "url": "https://code.claude.com/docs/en/prompt-caching#how-the-cache-is-organized"
+        },
+        {
+          "url": "https://code.claude.com/docs/en/skills"
+        }
+      ]
+    },
+    {
+      "id": "plan-mode-entry",
+      "label": "Plan mode entered",
+      "kind": "mode",
+      "channel": "inline-system",
+      "trigger": "The user switches to plan mode mid-session, or Claude calls EnterPlanMode.",
+      "purpose": "Plan-mode instructions arrive as a message while the tool definitions stay the same. Anthropic's post calls it a system message; the channel follows the plan-mode capture, where a session started in plan mode carries the workflow in the system-role session message.",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "url": "https://claude.dev/blog/lessons-from-building-claude-code-prompt-caching-is-everything/",
+          "note": "Using Plan Mode to design around the cache"
+        },
+        {
+          "url": "https://code.claude.com/docs/en/prompt-caching#changing-permission-mode"
+        },
+        {
+          "capture": "plan-mode",
+          "note": "start-of-session placement only"
+        }
+      ]
+    },
+    {
+      "id": "output-style-change",
+      "label": "Output style changed",
+      "kind": "output_style",
+      "channel": "inline-system",
+      "trigger": "The user switches output style mid-session.",
+      "purpose": "The new style's instructions are delivered as a message in the conversation, applying from the next message, so the request still reads the system prompt and earlier conversation from cache. The channel follows the output-style capture's start-of-session placement.",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/prompt-caching#changing-output-style"
+        },
+        {
+          "capture": "output-style",
+          "note": "start-of-session placement only"
+        }
+      ]
+    },
+    {
+      "id": "late-mcp-tools",
+      "label": "Late MCP server tools",
+      "kind": "mcp",
+      "channel": "user",
+      "trigger": "An MCP server finishes connecting after the first request.",
+      "purpose": "The tool list from the first request is kept for the whole conversation; a late server supplies its tools as deferred definitions that Claude loads on demand.",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/prompt-caching#connecting-or-removing-an-mcp-server"
+        },
+        {
+          "url": "https://claude.dev/blog/lessons-from-building-claude-code-prompt-caching-is-everything/",
+          "note": "Use messages for updates"
+        }
+      ]
+    },
+    {
+      "id": "background-completion",
+      "label": "Background completion",
+      "kind": "subagents",
+      "channel": "user",
+      "trigger": "A background subagent finishes.",
+      "purpose": "The result arrives in a later turn as a completion notification marked as an automated event rather than a message from the user.",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/sub-agents#run-subagents-in-foreground-or-background"
+        }
+      ]
+    }
+  ],
+  "compaction": [
+    {
+      "target": "Conversation history",
+      "fate": "summarized",
+      "detail": "Replaced by a structured summary. The summary request repeats the conversation's system prompt, tools and history and ends with a summarization instruction, so it reads the parent's cache while warm.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/context-window#what-survives-compaction"
+        },
+        {
+          "url": "https://code.claude.com/docs/en/prompt-caching#compacting-the-conversation"
+        }
+      ]
+    },
+    {
+      "target": "System prompt",
+      "fate": "kept",
+      "detail": "Still applies; when it is current, the next request reads it from cache. An out-of-date prompt, as after a resume, is replaced by the current one once.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/context-window#what-survives-compaction"
+        },
+        {
+          "url": "https://code.claude.com/docs/en/prompt-caching#compacting-the-conversation"
+        }
+      ]
+    },
+    {
+      "target": "Output style",
+      "ref": "output-style",
+      "fate": "kept",
+      "detail": "Still applies after compaction.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/context-window#what-survives-compaction"
+        }
+      ]
+    },
+    {
+      "target": "Project-root CLAUDE.md and unscoped rules",
+      "ref": "instructions-reminder",
+      "fate": "rebuilt",
+      "detail": "Re-injected from disk.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/context-window#what-survives-compaction"
+        }
+      ]
+    },
+    {
+      "target": "Auto memory (MEMORY.md)",
+      "fate": "rebuilt",
+      "detail": "Re-injected from disk.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/context-window#what-survives-compaction"
+        }
+      ]
+    },
+    {
+      "target": "Skill descriptions",
+      "ref": "skills-listing",
+      "fate": "rebuilt",
+      "detail": "Rebuilt from the current skills and re-injected; requires 2.1.304 or later.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/context-window#what-survives-compaction"
+        }
+      ]
+    },
+    {
+      "target": "Git status snapshot",
+      "ref": "git-status",
+      "fate": "rebuilt",
+      "detail": "If the session started with one, a fresh snapshot is read from the repository.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/context-window#what-survives-compaction"
+        }
+      ]
+    },
+    {
+      "target": "Plan file",
+      "fate": "reattached",
+      "detail": "The plan Claude wrote in plan mode is re-injected from disk.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/context-window#what-survives-compaction"
+        }
+      ]
+    },
+    {
+      "target": "Files Claude read or edited",
+      "fate": "persisted",
+      "detail": "Since 2.1.345 only the paths of the five most recently modified files come back, marked Referenced file, so Claude can read them again; their contents stay on disk.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/context-window#what-survives-compaction"
+        }
+      ]
+    },
+    {
+      "target": "Invoked skill bodies",
+      "ref": "skill-invoked",
+      "fate": "reattached",
+      "detail": "Re-injected, capped at 5,000 tokens per skill and 25,000 tokens total; truncation keeps the start of the file and the oldest skills drop first.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/context-window#what-survives-compaction"
+        },
+        {
+          "url": "https://code.claude.com/docs/en/skills#skill-content-lifecycle",
+          "note": "first 5,000 tokens of each; combined budget of 25,000"
+        }
+      ]
+    },
+    {
+      "target": "Nested CLAUDE.md and path-scoped rules",
+      "ref": "nested-instructions",
+      "fate": "summarized",
+      "detail": "Summarized away with the rest of the history; they reload on demand when Claude next touches a trigger file.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/context-window#what-survives-compaction"
+        }
+      ]
+    },
+    {
+      "target": "Context added by hooks",
+      "ref": "hook-context",
+      "fate": "summarized",
+      "detail": "Summarized with the rest of the conversation.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/context-window#what-survives-compaction"
+        }
+      ]
+    },
+    {
+      "target": "SessionStart hooks matching compact",
+      "fate": "rebuilt",
+      "detail": "Run again, and their output is added to the compacted context.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/context-window#what-survives-compaction"
+        },
+        {
+          "url": "https://code.claude.com/docs/en/hooks#sessionstart"
+        }
+      ]
+    },
+    {
+      "target": "Uploaded files, downloads and saved tool results",
+      "fate": "dropped",
+      "detail": "No longer re-attached after compaction since 2.1.333; Claude can read them again when it needs them.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/changelog",
+          "note": "2.1.333 (2026-11-30)"
+        }
+      ]
+    },
+    {
+      "target": "Background commands and subagents",
+      "fate": "persisted",
+      "detail": "Keep running; Claude is reminded which are still running so it does not start duplicates.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/context-window#what-survives-compaction"
+        }
+      ]
+    }
+  ],
+  "idle": [
+    {
+      "action": "compact",
+      "on": true,
+      "trigger": "About an hour after the last request, on the one-hour cache, once context reaches 200,000 tokens",
+      "limit": "Interactive sessions with auto-compaction on; the threshold can be changed",
+      "detail": "Idle compaction is on by default for interactive sessions on the one-hour prompt cache TTL. Your next message then sends a summary instead of the whole conversation. Nothing public describes requests sent only to keep the cache warm.",
+      "confidence": "reported",
+      "evidence": [
+        {
+          "url": "https://code.claude.com/docs/en/settings-reference#idlecompaction"
+        },
+        {
+          "url": "https://code.claude.com/docs/en/prompt-caching#compacting-the-conversation"
+        }
+      ]
+    }
+  ]
+}

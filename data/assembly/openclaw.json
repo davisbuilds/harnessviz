@@ -1,0 +1,1722 @@
+{
+  "harness": "openclaw",
+  "basis": "source",
+  "summary": "OpenClaw owns the entire system prompt (the Pi-derived loop contributes none) and splits it at an explicit OPENCLAW_CACHE_BOUNDARY marker: identity, execution policy and the workspace bootstrap files (AGENTS.md, SOUL.md, IDENTITY.md, USER.md, MEMORY.md) sit above it, while tool guidance, skills, memory recall, channel and delivery rules sit below it, closed by a session-owned Runtime line. With the default Claude model Code Mode engages: the provider sees exec, wait, message and a few direct-only tools, and every other tool is listed in a capped index below the boundary; models Code Mode does not prefer get Tool Search instead. Date, time, exec sessions and subagent facts never enter the system prompt; they ride a per-turn runtime-context row that every route sends as user-side content before the user's message and keeps in place afterwards. When the Codex app-server harness replaces the embedded loop, the same policy becomes Codex baseInstructions; skills, persona files and memory guidance ride Codex thread developer instructions so they stay in the cached prefix; AGENTS.md is left to Codex's native discovery (OpenClaw supplies it only when execution uses another folder); and OpenClaw tools become a large dynamic tool catalog.",
+  "cacheMinimum": { "tokens": 512, "evidence": [{"url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching#cache-limitations", "note": "512 tokens for current Claude models on the Claude API"}] },
+  "toggles": [
+    {
+      "id": "runtime",
+      "label": "Agent runtime",
+      "description": "embedded = OpenClaw's Pi-derived agent loop calling the provider directly; codex = the Codex app-server harness (the happy path for OpenAI models), where OpenClaw supplies thread/turn params and Codex assembles the final request.",
+      "options": [
+        "embedded",
+        "codex"
+      ],
+      "cacheDomain": true, "default": "embedded"
+    },
+    {
+      "id": "provider_route",
+      "label": "Provider route",
+      "description": "Transport for the embedded runtime. Decides where cache markers go; since 2026-12-06 the runtime-context carrier is user-side on every route.",
+      "options": [
+        "anthropic",
+        "openai_responses",
+        "openai_compat"
+      ],
+      "cacheDomain": true, "default": "anthropic"
+    },
+    {
+      "id": "code_mode",
+      "label": "Code Mode (catalog-preferred model)",
+      "description": "Embedded runtime only. On: the run's model is one its provider catalog marks a preferred Code Mode performer (every current Claude model but Haiku, including claude-opus-5-5, the model Anthropic setup picks, and most GPT-6 models), so the absent tools.codeMode default (auto) engages Code Mode: the model sees exec, wait, message and the direct-only tools, and every other tool is an async global inside exec, listed in a capped index in the system prompt. Off: other models, such as any Ollama-served one, or Code Mode turned off in config; these get Tool Search.",
+      "default": true
+    },
+    {
+      "id": "channel",
+      "label": "Channel",
+      "description": "Where the turn comes from: an external direct chat (Telegram DM), an external group chat, or an internal surface such as the Control UI.",
+      "options": [
+        "direct",
+        "group",
+        "internal"
+      ],
+      "default": "direct"
+    },
+    {
+      "id": "subagent",
+      "label": "Spawned subagent (minimal prompt)",
+      "description": "A sessions_spawn child: promptMode=minimal and only AGENTS.md from the workspace bootstrap files.",
+      "default": false,
+      "generic": "subagent"
+    },
+    {
+      "id": "agents_md",
+      "label": "AGENTS.md in workspace",
+      "description": "The agent workspace has an AGENTS.md (seeded from a template on first run).",
+      "default": true,
+      "generic": "project_instructions"
+    },
+    {
+      "id": "memory_md",
+      "label": "MEMORY.md present",
+      "description": "The workspace root has a MEMORY.md curated summary.",
+      "default": true,
+      "generic": "memory"
+    },
+    {
+      "id": "skills",
+      "label": "Skills available",
+      "description": "Skills are eligible for this agent, so a skills catalog renders.",
+      "default": true,
+      "generic": "skills"
+    },
+    {
+      "id": "mcp_servers",
+      "label": "MCP servers connected",
+      "description": "MCP servers are configured. Under Code Mode every MCP tool sits in the catalog under the MCP namespace, the catalog prompt names the servers, and server instructions come back from a handle's describe(). Under Tool Search a small inventory joins the direct tools, a larger one the Tool Search catalog with a directory of names in the Tooling block, and server instructions render or come back from tool_describe.",
+      "default": false,
+      "generic": "mcp_servers"
+    },
+    {
+      "id": "sandboxed",
+      "label": "Docker sandbox",
+      "description": "The session runs with a sandbox (tools execute in Docker).",
+      "default": false,
+      "generic": "sandboxed"
+    },
+    {
+      "id": "new_workspace",
+      "label": "Brand-new workspace",
+      "description": "First run: BOOTSTRAP.md exists and the bootstrap section is injected.",
+      "default": false
+    }
+  ],
+  "request": [
+    {
+      "id": "embedded-tools",
+      "label": "Embedded tool schemas",
+      "kind": "tool_schemas",
+      "channel": "tools",
+      "purpose": "With a model Code Mode prefers (the default Claude model among them), the provider sees exec (a JavaScript cell whose description teaches the guest API), wait, message, ask_user, the direct-only tools whose structured results cannot cross the guest bridge (openclaw, sessions_yield, session_project and, for a vision model, view_image), and plugin tools marked always loaded, which on a stock install are the GitHub plugin's github_read and github_search: ten in all. Every other tool, MCP included, is an async global inside exec. With other models Tool Search applies: core coding primitives and direct-only tools keep their schemas, everything else is reachable through tool_search, tool_describe and dispatch_action, and an MCP inventory of at most 8,192 bytes is declared here directly on the first request of a prompt series. Finalized schema descriptors are reused across warm turns. On Anthropic routes the last tool carries a cache_control marker.",
+      "when": [
+        {
+          "toggle": "runtime",
+          "is": "embedded"
+        }
+      ],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "code_mode",
+              "is": true
+            }
+          ],
+          "label": "Code Mode: exec, wait, message + direct-only tools",
+          "tokens": {
+            "value": 4000,
+            "basis": "estimated",
+            "scalesWith": "direct-only tools present (view_image only for a vision model); message is a proxy from a committed catalog"
+          },
+          "excerpt": "Run JavaScript in OpenClaw. Each `exec` runs in a fresh JavaScript context; variables, functions and imports never carry over between cells."
+        },
+        {
+          "when": [
+            {
+              "toggle": "code_mode",
+              "is": false
+            }
+          ],
+          "label": "Direct tools + Tool Search controls",
+          "tokens": {
+            "value": 5000,
+            "basis": "estimated",
+            "scalesWith": "number of direct-only and core tools after policy filtering"
+          },
+          "excerpt": "Search the effective Tool Search catalog. Pass query for one search or queries for several independent searches in one call; a non-empty query joins a non-empty batch first, with its own limit."
+        }
+      ],
+      "cache": "session",
+      "cacheBreakpoint": "tools",
+      "breakpointWhen": [{"toggle": "provider_route", "is": ["anthropic"]}],
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "path": "src/agents/tool-surface-model-plan.ts",
+          "symbol": "toolsAvailable && !codeModeControlsEnabled && toolSearchConfig.enabled;",
+          "note": "Tool Search is off while Code Mode is engaged"
+        },
+        {
+          "path": "src/agents/code-mode-runtime.ts",
+          "symbol": "return compat?.codeMode === \"preferred\";"
+        },
+        {
+          "path": "docs/tools/code-mode/tool-surface.md",
+          "symbol": "When code mode is active, the model sees `exec`, `wait`, the enabled `message`"
+        },
+        {
+          "path": "src/agents/tool-surface-plan.ts",
+          "symbol": "? [\"message\", \"ask_user\"]"
+        },
+        {
+          "path": "src/agents/code-mode.ts",
+          "symbol": "function createCodeModeExecDescription",
+          "note": "exec about 807 tokens with its parameters; wait about 116"
+        },
+        {
+          "path": "src/agents/code-mode.ts",
+          "symbol": "const CODE_MODE_EXEC_PARAMETERS = Type.Object({"
+        },
+        {
+          "path": "src/agents/tools/openclaw-delegate-tool.ts",
+          "symbol": "catalogMode: \"direct-only\",",
+          "note": "about 440 tokens"
+        },
+        {
+          "path": "src/agents/tools/sessions-yield-tool.ts",
+          "symbol": "catalogMode: \"direct-only\",",
+          "note": "about 342 tokens"
+        },
+        {
+          "path": "src/agents/tools/session-project-tool.ts",
+          "symbol": "catalogMode: \"direct-only\",",
+          "note": "about 174 tokens"
+        },
+        {
+          "path": "src/agents/tools/image-tool.ts",
+          "symbol": "...(modelHasVision ? { catalogMode: \"direct-only\" as const } : {}),",
+          "note": "view_image, about 155 tokens"
+        },
+        {
+          "path": "test/fixtures/agents/prompt-snapshots/codex-runtime-happy-path/codex-dynamic-tools.telegram-direct.json",
+          "note": "the message tool's committed schema, about 1,970 tokens, used as a proxy"
+        },
+        {
+          "path": "docs/tools/tool-search.md",
+          "symbol": "OpenClaw embedded and Copilot runs use structured Tool Search automatically"
+        },
+        {
+          "path": "test/fixtures/agents/prompt-snapshots/local-ollama/default-tool-surface.json",
+          "symbol": "dispatch_action"
+        },
+        {
+          "path": "packages/ai/src/transports/anthropic-payload-policy.ts",
+          "symbol": "lastTool.cache_control = cacheControl"
+        }
+      ]
+    },
+    {
+      "id": "codex-dynamic-tools",
+      "label": "Codex: OpenClaw dynamic tool catalog",
+      "kind": "tool_schemas",
+      "channel": "tools",
+      "purpose": "Under the Codex harness, OpenClaw tools (message, sessions_*, automations, gateway, nodes, web_*...) are passed as Codex dynamic tools next to Codex's native exec/code-mode surface; many are deferred behind Codex tool_search. The committed catalog is about 104K chars of JSON, an upper bound on what reaches the prefix.",
+      "when": [
+        {
+          "toggle": "runtime",
+          "is": "codex"
+        }
+      ],
+      "tokens": {
+        "value": 26071,
+        "basis": "estimated",
+        "scalesWith": "OpenClaw dynamic tools exposed (deferred ones load on search)"
+      },
+      "cache": "session",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "test/fixtures/agents/prompt-snapshots/codex-runtime-happy-path/telegram-direct-codex-message-tool.md",
+          "symbol": "dynamicToolsJson"
+        },
+        {
+          "path": "test/fixtures/agents/prompt-snapshots/codex-runtime-happy-path/codex-dynamic-tools.telegram-direct.json"
+        },
+        {
+          "path": "docs/tools/tool-search.md",
+          "symbol": "Codex owns the stable native code mode, native tool search, deferred dynamic"
+        }
+      ]
+    },
+    {
+      "id": "stable-core",
+      "label": "Identity + execution policy",
+      "kind": "identity",
+      "channel": "system",
+      "purpose": "Start of the stable prefix: identity line, communication guidance, Execution Bias, Promised Work, any provider stable prefix (GPT-5 behavior contract), common Runtime Context guidance, workspace directory and the '# Project Context' header. Under the Codex harness these sections minus the workspace facts, plus Tool Call Style, Care, Control, Documentation and Codex Runtime guidance, become Codex baseInstructions, replacing Codex's own model prompt.",
+      "when": [],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "runtime",
+              "is": "codex"
+            }
+          ],
+          "label": "Codex baseInstructions (replaces Codex model prompt)",
+          "tokens": {
+            "value": 1494,
+            "basis": "estimated"
+          },
+          "excerpt": "Commentary is the progress channel. The final message ends your turn and must stand alone, including every answer the user is still waiting for."
+        }
+      ],
+      "tokens": {
+        "value": 366,
+        "basis": "estimated"
+      },
+      "cache": "global",
+      "excerpt": "You are a personal assistant running inside OpenClaw.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "src/agents/system-prompt.ts",
+          "symbol": "export function buildAgentSystemPrompt"
+        },
+        {
+          "path": "src/agents/system-prompt-harness-base.ts",
+          "symbol": "export function buildAgentHarnessBasePrompt"
+        },
+        {
+          "path": "src/agents/system-prompt-policy-sections.ts",
+          "symbol": "export function buildExecutionBiasSection"
+        },
+        {
+          "path": "src/agents/promised-work-prompt.ts",
+          "symbol": "export function buildPromisedWorkPromptSection"
+        },
+        {
+          "path": "extensions/codex/src/app-server/thread-prompt.ts",
+          "symbol": "function buildCodexBaseInstructions"
+        },
+        {
+          "path": "test/fixtures/agents/prompt-snapshots/codex-runtime-happy-path/telegram-direct-codex-message-tool.md",
+          "symbol": "openClawBaseInstructions"
+        }
+      ]
+    },
+    {
+      "id": "agents-md",
+      "label": "AGENTS.md (Project Context)",
+      "kind": "project_instructions",
+      "channel": "system",
+      "purpose": "First Project Context file above the cache boundary. Its '## Tools' section is the old TOOLS.md role; the prompt says it guides usage but never makes a tool available. Per-file cap 20,000 chars, 60,000 across all bootstrap files. Subagents keep only this file. Under the Codex harness Codex loads it through native project-doc discovery; when execution uses another folder, OpenClaw supplies the agent workspace AGENTS.md as thread-level developer instructions.",
+      "when": [
+        {
+          "toggle": "agents_md",
+          "is": true
+        },
+        {
+          "toggle": "runtime",
+          "is": "embedded"
+        }
+      ],
+      "tokens": {
+        "value": 340,
+        "basis": "estimated",
+        "scalesWith": "size of AGENTS.md (the seeded template is about 1.3 KB; cap 20,000 chars)"
+      },
+      "cache": "session",
+      "cacheBreakpoint": "project-context",
+      "breakpointWhen": [{"toggle": "provider_route", "is": ["anthropic"]}],
+      "excerpt": "User-editable workspace files:",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "docs/concepts/system-prompt.md",
+          "symbol": "`agents.defaults.bootstrapTotalMaxChars`"
+        },
+        {
+          "path": "src/agents/workspace.ts",
+          "symbol": "const SUBAGENT_BOOTSTRAP_ALLOWLIST = new Set([DEFAULT_AGENTS_FILENAME]);"
+        },
+        {
+          "path": "docs/gateway/doctor/checks.md",
+          "symbol": "Legacy workspace `TOOLS.md` migration into the `## Tools` section of `AGENTS.md`"
+        },
+        {
+          "path": "src/agents/system-prompt-context-files.ts",
+          "symbol": "export function buildProjectContextSection"
+        },
+        {
+          "path": "src/agents/system-prompt-context-files.ts",
+          "symbol": "lines.push(\"User-editable workspace files:\");"
+        },
+        {
+          "path": "src/agents/workspace-bootstrap-policy.ts",
+          "symbol": "WORKSPACE_BOOTSTRAP_FILENAMES"
+        },
+        {
+          "path": "src/agents/system-prompt-tool-list.ts",
+          "symbol": "A Tools section in AGENTS.md guides usage. It never makes a tool available."
+        },
+        {
+          "path": "docs/reference/templates/AGENTS.md",
+          "note": "about 1,320 chars once the front matter is stripped"
+        },
+        {
+          "path": "src/agents/workspace-template-load.ts",
+          "symbol": "extractFrontmatterBlock(content)?.body",
+          "note": "the seeded file is the template body without front matter"
+        },
+        {
+          "commit": "0bc03b0e362",
+          "note": "default workspace templates cut to what changes behavior: AGENTS.md 7,201 to 1,201 chars, SOUL.md 1,527 to 547, IDENTITY.md 1,454 to 94, USER.md 1,077 to 306, BOOTSTRAP.md 7,476 to 2,113, 2026-12-05"
+        }
+      ]
+    },
+    {
+      "id": "persona-files",
+      "label": "SOUL.md, IDENTITY.md, USER.md",
+      "kind": "identity",
+      "channel": "system",
+      "purpose": "Persona, identity and per-person user profile as Project Context files above the boundary, each with a one-line precedence note. Omitted for subagents. Under the Codex harness they move to the thread developer instructions (see the Codex shared-context block).",
+      "when": [
+        {
+          "toggle": "subagent",
+          "is": false
+        },
+        {
+          "toggle": "runtime",
+          "is": "embedded"
+        }
+      ],
+      "tokens": {
+        "value": 300,
+        "basis": "estimated",
+        "scalesWith": "size of SOUL.md, IDENTITY.md, USER.md (seeded templates about 950 chars together)"
+      },
+      "cache": "session",
+      "cacheBreakpoint": "project-context",
+      "breakpointWhen": [{"toggle": "provider_route", "is": ["anthropic"]}],
+      "excerpt": "SOUL.md: persona/tone. Follow it unless higher-priority instructions override.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "src/agents/system-prompt-context-files.ts",
+          "symbol": "SOUL.md: persona/tone."
+        },
+        {
+          "path": "src/agents/workspace.ts",
+          "symbol": "SUBAGENT_BOOTSTRAP_ALLOWLIST"
+        },
+        {
+          "path": "docs/reference/templates/SOUL.md",
+          "note": "about 546 chars without front matter"
+        },
+        {
+          "path": "docs/reference/templates/IDENTITY.md",
+          "note": "about 93 chars without front matter"
+        },
+        {
+          "path": "docs/reference/templates/USER.md",
+          "note": "about 305 chars without front matter"
+        },
+        {
+          "commit": "0bc03b0e362",
+          "note": "persona templates cut, 2026-12-05"
+        }
+      ]
+    },
+    {
+      "id": "bootstrap-md",
+      "label": "BOOTSTRAP.md (first run)",
+      "kind": "project_instructions",
+      "channel": "system",
+      "purpose": "First-run onboarding script, injected only on brand-new workspaces, with a bootstrap section that tells the agent to complete it.",
+      "when": [
+        {
+          "toggle": "new_workspace",
+          "is": true
+        },
+        {
+          "toggle": "subagent",
+          "is": false
+        }
+      ],
+      "tokens": {
+        "value": 710,
+        "basis": "estimated",
+        "scalesWith": "size of BOOTSTRAP.md (the seeded template is about 2.1 KB)"
+      },
+      "cache": "session",
+      "cacheBreakpoint": "project-context",
+      "breakpointWhen": [{"toggle": "provider_route", "is": ["anthropic"]}],
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "src/agents/workspace-bootstrap-policy.ts",
+          "symbol": "DEFAULT_BOOTSTRAP_FILENAME"
+        },
+        {
+          "path": "src/agents/bootstrap-prompt.ts",
+          "symbol": "export function buildBootstrapSystemPromptSection"
+        },
+        {
+          "path": "docs/concepts/agent-workspace.md",
+          "symbol": "Only created for a brand-new workspace."
+        },
+        {
+          "path": "src/agents/system-prompt.ts",
+          "symbol": "buildBootstrapSystemPromptSection"
+        },
+        {
+          "path": "docs/reference/templates/BOOTSTRAP.md",
+          "note": "about 2,110 chars without front matter"
+        },
+        {
+          "path": "src/agents/bootstrap-prompt.ts",
+          "symbol": "export function buildFullBootstrapPromptLines"
+        },
+        {
+          "commit": "0bc03b0e362",
+          "note": "BOOTSTRAP.md template cut from 7,476 to 2,113 chars, 2026-12-05"
+        }
+      ]
+    },
+    {
+      "id": "memory-md",
+      "label": "MEMORY.md (Project Context)",
+      "kind": "memory",
+      "channel": "system",
+      "purpose": "Curated long-term memory, last of the bootstrap files and therefore the end of the stable prefix on the embedded runtime. Daily memory/*.md files are not injected; they are read on demand with memory_search/memory_get.",
+      "when": [
+        {
+          "toggle": "memory_md",
+          "is": true
+        },
+        {
+          "toggle": "subagent",
+          "is": false
+        },
+        {
+          "toggle": "runtime",
+          "is": "embedded"
+        }
+      ],
+      "tokens": {
+        "value": 1000,
+        "basis": "estimated",
+        "scalesWith": "size of MEMORY.md (cap 20,000 chars)"
+      },
+      "cache": "session",
+      "cacheBreakpoint": "project-context",
+      "breakpointWhen": [{"toggle": "provider_route", "is": ["anthropic"]}],
+      "excerpt": "MEMORY.md: durable non-profile facts and decisions; use when relevant unless higher-priority instructions override.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "src/agents/system-prompt-context-files.ts",
+          "symbol": "[\"memory.md\", 70]"
+        },
+        {
+          "path": "docs/concepts/memory.md",
+          "symbol": "but are not\ninjected into the bootstrap prompt on every turn."
+        },
+        {
+          "path": "src/agents/system-prompt-context-files.ts",
+          "symbol": "MEMORY.md: durable non-profile facts and decisions"
+        },
+        {
+          "path": "src/agents/system-prompt.ts",
+          "symbol": "...renderRegion(\"stable\"), SYSTEM_PROMPT_CACHE_BOUNDARY"
+        },
+        {
+          "path": "packages/ai/src/utils/system-prompt-cache-boundary.ts",
+          "symbol": "OPENCLAW_CACHE_BOUNDARY"
+        }
+      ]
+    },
+    {
+      "id": "tooling-guidance",
+      "label": "Tooling: tool list",
+      "kind": "tool_guidance",
+      "channel": "system",
+      "purpose": "First section below the cache boundary: '## Tooling' and the policy-filtered list of the tools the model can call by name. Under Code Mode the list shrinks to exec ('Run JavaScript Code Mode; call exact catalog tools from code'), wait, message and the direct-only tools. Under Tool Search it lists the direct tools and controls, then a '### Deferred Tool Schemas' directory naming every deferred tool (descriptions come from tool_search and tool_describe). Kept below the boundary so changing granted tools leaves the cached workspace prefix intact.",
+      "when": [
+        {
+          "toggle": "runtime",
+          "is": "embedded"
+        }
+      ],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "code_mode",
+              "is": true
+            }
+          ],
+          "label": "Tooling: Code Mode tool list",
+          "tokens": {
+            "value": 85,
+            "basis": "estimated"
+          },
+          "excerpt": "- exec: Run JavaScript Code Mode; call exact catalog tools from code"
+        },
+        {
+          "when": [
+            {
+              "toggle": "code_mode",
+              "is": false
+            }
+          ],
+          "label": "Tool list + deferred-tool directory",
+          "tokens": {
+            "value": 250,
+            "basis": "estimated",
+            "scalesWith": "number of available tools"
+          },
+          "excerpt": "Tools allowed by policy. Call each by its exact name."
+        }
+      ],
+      "cache": "session",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "docs/concepts/system-prompt.md",
+          "symbol": "Refreshing a catalog or changing granted tools therefore leaves the cached workspace prefix byte-identical"
+        },
+        {
+          "path": "src/agents/system-prompt-tool-list.ts",
+          "symbol": "export function buildSystemPromptToolingSection"
+        },
+        {
+          "path": "src/agents/system-prompt-tool-list.ts",
+          "symbol": "Tools allowed by policy. Call each by its exact name."
+        },
+        {
+          "path": "src/agents/system-prompt-tool-list.ts",
+          "symbol": "Run JavaScript Code Mode; call exact catalog tools from code"
+        },
+        {
+          "path": "test/fixtures/agents/prompt-snapshots/system-prompt/fresh.txt",
+          "symbol": "### Deferred Tool Schemas",
+          "note": "a committed render under Tool Search"
+        }
+      ]
+    },
+    {
+      "id": "mcp-instructions",
+      "label": "MCP in the Tooling section",
+      "kind": "mcp",
+      "channel": "system",
+      "purpose": "Under Code Mode no MCP tool is declared to the provider: MCP tools join the catalog under the MCP namespace, left out of the quick index, and the catalog prompt adds a few lines naming the visible servers and how to search and call them; server instructions come back from a handle's describe(). Under Tool Search, when the MCP inventory is too large to declare directly, its tools join the Tool Search catalog and the deferred-tool section of the Tooling block ends with a bounded directory of their names and input signatures, so the model can call dispatch_action without searching first. The tool_search definition no longer changes with the MCP inventory (before 2026-11-27 the directory rode that description and an inventory change rewrote the tools prefix). A server's published instructions render as an 'MCP Server Instructions' subsection only while it backs a direct tool; for deferred tools they come back from tool_describe.",
+      "when": [
+        {
+          "toggle": "mcp_servers",
+          "is": true
+        },
+        {
+          "toggle": "runtime",
+          "is": "embedded"
+        }
+      ],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "code_mode",
+              "is": true
+            }
+          ],
+          "label": "Code Mode: MCP namespace lines in the catalog prompt",
+          "tokens": {
+            "value": 170,
+            "basis": "estimated",
+            "scalesWith": "number of MCP servers"
+          },
+          "excerpt": "MCP namespace globals are available in code mode:"
+        }
+      ],
+      "tokens": {
+        "value": 500,
+        "basis": "estimated",
+        "scalesWith": "number of MCP tools and size of server instructions"
+      },
+      "cache": "session",
+      "excerpt": "Deferred MCP tools. Skip tool_search for a listed name: call dispatch_action with it as id and args matching its listed input; invalid arguments return the input schema.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "src/agents/tool-search-directory.ts",
+          "symbol": "Deferred MCP tools. Skip tool_search for a listed name: call dispatch_action with it as id and args matching its listed input; invalid arguments return the input schema."
+        },
+        {
+          "path": "docs/tools/tool-search.md",
+          "symbol": "When the catalog contains deferred MCP tools, the system prompt's deferred-tool"
+        },
+        {
+          "path": "docs/tools/tool-search.md",
+          "symbol": "tools need at most 8,192 bytes of name, description, and input schema together,"
+        },
+        {
+          "path": "src/agents/system-prompt-tool-list.ts",
+          "symbol": "## MCP Server Instructions"
+        },
+        {
+          "path": "src/agents/system-prompt-config.ts",
+          "symbol": "renderParams.mcpServerInstructions"
+        },
+        {
+          "path": "docs/tools/mcp.md",
+          "symbol": "tools deferred behind Tool Search or Code Mode"
+        },
+        {
+          "commit": "ccdaf0fa235",
+          "note": "small MCP catalogs declared directly; deferred tools callable without describe, 2026-11-27"
+        },
+        {
+          "path": "src/agents/code-mode-namespaces.ts",
+          "symbol": "MCP namespace globals are available in code mode:"
+        },
+        {
+          "path": "src/agents/embedded-agent-runner/run/attempt-tool-catalog.ts",
+          "symbol": "!codeModeControlsEnabledForRun &&",
+          "note": "the direct MCP declaration applies only when Code Mode is off"
+        },
+        {
+          "path": "docs/tools/code-mode.md",
+          "symbol": "MCP stays under the `MCP` namespace."
+        }
+      ]
+    },
+    {
+      "id": "code-mode-catalog",
+      "label": "Code Mode catalog prompt",
+      "kind": "tool_guidance",
+      "channel": "system",
+      "purpose": "Under Code Mode the '### Deferred Tool Schemas' slot of the Tooling section holds the catalog prompt instead of a deferred-name directory: how to run shell commands through the exec global, to prefer edit or apply_patch for file changes, to read type declarations with API.read, to find and load skills with skills.search and skills.read inside exec, and to use ask_user for a step only the user can complete; then a quick index of the catalog's async globals, one 'callableName input -> output' line each with input hints of at most 300 chars, capped at 8,000 chars, with a count of omitted tools that catalog.search still finds. Descriptions and full schemas stay out of the prompt. The size assumes the default catalog fills the index cap.",
+      "when": [
+        {
+          "toggle": "runtime",
+          "is": "embedded"
+        },
+        {
+          "toggle": "code_mode",
+          "is": true
+        }
+      ],
+      "tokens": {
+        "value": 2350,
+        "basis": "estimated",
+        "scalesWith": "enabled catalog tools; the tool index is capped at 8,000 chars"
+      },
+      "cache": "session",
+      "excerpt": "Enabled async tool globals (descriptions are intentionally deferred):",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "path": "src/agents/code-mode.ts",
+          "symbol": "export function buildCodeModeCatalogPrompt"
+        },
+        {
+          "path": "src/agents/code-mode.ts",
+          "symbol": "const MAX_CODE_MODE_CATALOG_INDEX_CHARS = 8_000;"
+        },
+        {
+          "path": "src/agents/code-mode.ts",
+          "symbol": "Enabled async tool globals (descriptions are intentionally deferred):"
+        },
+        {
+          "path": "src/agents/tool-schema-hints.ts",
+          "symbol": "const MAX_COMPACT_INPUT_HINT_CHARS = 300;"
+        },
+        {
+          "path": "src/agents/tool-description-presets.ts",
+          "symbol": "export function describeRequiredHumanActionTool"
+        },
+        {
+          "path": "src/agents/embedded-agent-runner/run/attempt-system-prompt-prepare.ts",
+          "symbol": "buildCodeModeCatalogPrompt(",
+          "note": "passed to the system prompt as its tool schema directory"
+        },
+        {
+          "path": "src/agents/system-prompt-tool-list.ts",
+          "symbol": "[\"\", \"### Deferred Tool Schemas\", toolSchemaDirectoryPrompt]"
+        },
+        {
+          "path": "docs/tools/code-mode.md",
+          "symbol": "MCP stays under the `MCP` namespace."
+        }
+      ]
+    },
+    {
+      "id": "tool-workflow",
+      "label": "Workflow hints, care and control",
+      "kind": "tool_guidance",
+      "channel": "system",
+      "purpose": "The rest of the tool guidance: the note that a Tools section in AGENTS.md never makes a tool available, workspace path guidance, workflow hints, Tool Call Style, Care and OpenClaw Control. Under Code Mode four hints that name tools as direct calls (when to use sessions_spawn, screen on web turns only, automations on a repeated request, checking sessions before claiming no access) are left out.",
+      "when": [
+        {
+          "toggle": "runtime",
+          "is": "embedded"
+        }
+      ],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "code_mode",
+              "is": true
+            }
+          ],
+          "label": "Workflow hints, care and control (Code Mode)",
+          "tokens": {
+            "value": 705,
+            "basis": "estimated"
+          }
+        }
+      ],
+      "tokens": {
+        "value": 835,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "excerpt": "A Tools section in AGENTS.md guides usage. It never makes a tool available.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "src/agents/system-prompt.ts",
+          "symbol": "isOpenClawMainPromptSurface(promptSurface) && params.codeModeActive !== true;"
+        },
+        {
+          "path": "src/agents/system-prompt-policy-sections.ts",
+          "symbol": "export function buildCareSection"
+        },
+        {
+          "path": "src/agents/system-prompt-control.ts",
+          "symbol": "export function buildOpenClawControlSection"
+        },
+        {
+          "path": "src/agents/system-prompt-manifest.ts",
+          "symbol": "id: \"tool_workflow\","
+        },
+        {
+          "path": "test/fixtures/agents/prompt-snapshots/system-prompt/fresh.txt",
+          "symbol": "## Tool Call Style"
+        }
+      ]
+    },
+    {
+      "id": "skills",
+      "label": "Skills catalog",
+      "kind": "skills",
+      "channel": "system",
+      "purpose": "Below the boundary: how to pick and load at most one skill, then the <available_skills> catalog, capped by maxSkillsPromptChars (18,000 by default). With skills_read available the catalog lists names only, and skills_search matches descriptions on demand. Under Code Mode with skills_search available the catalog is left out: the section says to find skills with skills.search and load them with skills.read inside exec.",
+      "when": [
+        {
+          "toggle": "skills",
+          "is": true
+        },
+        {
+          "toggle": "runtime",
+          "is": "embedded"
+        }
+      ],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "code_mode",
+              "is": true
+            }
+          ],
+          "label": "Skills: found and read inside exec (no catalog)",
+          "tokens": {
+            "value": 109,
+            "basis": "estimated"
+          },
+          "excerpt": "No skills listed here; load a known skill with `skills.read(\"<name>\")` inside `exec`."
+        }
+      ],
+      "tokens": {
+        "value": 170,
+        "basis": "estimated",
+        "scalesWith": "number of eligible skills (cap 18,000 chars)"
+      },
+      "cache": "session",
+      "excerpt": "Pick at most one up front; never invent names or paths.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "src/agents/system-prompt-skills.ts",
+          "symbol": "export function buildSkillsSection"
+        },
+        {
+          "path": "src/skills/loading/skill-prompt-limits.ts",
+          "symbol": "DEFAULT_MAX_SKILLS_PROMPT_CHARS = 18_000"
+        },
+        {
+          "path": "src/agents/system-prompt-skills.ts",
+          "symbol": "Pick at most one up front; never invent names or paths."
+        },
+        {
+          "path": "docs/concepts/system-prompt.md",
+          "symbol": "When `skills_read` is available, the list holds skill names only"
+        },
+        {
+          "path": "src/agents/system-prompt-skills.ts",
+          "symbol": "canAccess && !(params.codeModeActive && installedSkillSearch)"
+        },
+        {
+          "path": "src/agents/system-prompt-skills.ts",
+          "symbol": "No skills listed here; load a known skill with `skills.read(\"<name>\")` inside `exec`."
+        }
+      ]
+    },
+    {
+      "id": "memory-recall",
+      "label": "Memory recall + documentation",
+      "kind": "memory",
+      "channel": "system",
+      "purpose": "A two-line Memory Recall section (when to run memory_search, or memory_get without search; a citations note only when citations are off), followed by the Documentation section (docs mirror, source, support, when to check docs before claiming a limit). Omitted in minimal (subagent) prompts.",
+      "when": [
+        {
+          "toggle": "subagent",
+          "is": false
+        },
+        {
+          "toggle": "runtime",
+          "is": "embedded"
+        }
+      ],
+      "tokens": {
+        "value": 230,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "extensions/memory-core/src/memory-tool-contract.ts",
+          "symbol": "export function buildMemoryPromptSection({"
+        },
+        {
+          "path": "test/fixtures/agents/prompt-snapshots/system-prompt/fresh.txt",
+          "symbol": "## Documentation",
+          "note": "a committed render of the Documentation section, about 720 chars"
+        },
+        {
+          "path": "src/plugins/memory-state.ts",
+          "symbol": "export function buildMemoryPromptSection"
+        },
+        {
+          "path": "extensions/memory-core/src/memory-tool-contract.ts",
+          "symbol": "## Memory Recall"
+        },
+        {
+          "path": "src/agents/system-prompt-documentation.ts",
+          "symbol": "export function buildDocumentationSection"
+        }
+      ]
+    },
+    {
+      "id": "sandbox",
+      "label": "Sandbox",
+      "kind": "safety",
+      "channel": "system",
+      "purpose": "Sandbox runtime facts: container workdir, host mount, workspace access, browser bridge, elevated-exec availability and level.",
+      "when": [
+        {
+          "toggle": "sandboxed",
+          "is": true
+        },
+        {
+          "toggle": "runtime",
+          "is": "embedded"
+        }
+      ],
+      "tokens": {
+        "value": 150,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "excerpt": "This runtime is sandboxed: tools run in Docker, and policy may hide some.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "src/agents/system-prompt.ts",
+          "symbol": "\"This runtime is sandboxed: tools run in Docker, and policy may hide some.\""
+        }
+      ]
+    },
+    {
+      "id": "delegation",
+      "label": "Delegation (main session)",
+      "kind": "subagents",
+      "channel": "system",
+      "purpose": "delegationMode defaults to 'prefer' in an agent's main session, which adds a Delegation section: stay responsive, use hidden sub-agents for legwork and visible sessions for work the user will follow.",
+      "when": [
+        {
+          "toggle": "subagent",
+          "is": false
+        },
+        {
+          "toggle": "runtime",
+          "is": "embedded"
+        }
+      ],
+      "tokens": {
+        "value": 400,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "src/agents/delegation-guidance.ts",
+          "symbol": "export function buildSubagentPromptGuidance"
+        },
+        {
+          "path": "src/agents/delegation-guidance.ts",
+          "symbol": "export function buildDelegationGuidanceSection",
+          "note": "prefer mode with sessions_spawn, sessions_yield, sessions_send and subagents available, about 1,600 chars"
+        },
+        {
+          "path": "src/agents/delegation-guidance.ts",
+          "symbol": "return \"prefer\";"
+        },
+        {
+          "path": "src/agents/delegation-guidance.ts",
+          "symbol": "Stay responsive: incoming messages wait on your current turn."
+        },
+        {
+          "path": "docs/concepts/system-prompt.md",
+          "symbol": "With no explicit setting, OpenClaw uses `\"prefer\"` in each agent's main session"
+        }
+      ]
+    },
+    {
+      "id": "channel-guidance",
+      "label": "Channel and delivery guidance",
+      "kind": "output_style",
+      "channel": "system",
+      "purpose": "Exec Approvals, Authorized Senders, UI Presentation, Messaging with its message-tool notes, Assistant Output Directives, Silent Replies (deliverable external channels only), Collapsible Details and the Control UI sections (Control UI only), and Conversation Context; then the '## Runtime' heading with the model identity and reasoning lines, which come before the relocatable marker and so belong to the session-shared part. Minimal prompts drop most of it and label injected context 'Subagent Context'. On an opening Anthropic request, the block ending here (the session-shared part of the dynamic suffix) takes a cache marker so the next session can reuse it. Sizes leave out the config-dependent Reactions and Voice sections.",
+      "when": [
+        {
+          "toggle": "runtime",
+          "is": "embedded"
+        }
+      ],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "subagent",
+              "is": true
+            }
+          ],
+          "label": "Subagent Context",
+          "tokens": {
+            "value": 150,
+            "basis": "estimated"
+          }
+        },
+        {
+          "when": [
+            {
+              "toggle": "channel",
+              "is": "group"
+            }
+          ],
+          "label": "Group chat: silent replies + Conversation Context",
+          "tokens": {
+            "value": 755,
+            "basis": "estimated"
+          },
+          "excerpt": "With nothing to say, reply with exactly NO_REPLY: uppercase, no Markdown, punctuation, quotes, or other text."
+        },
+        {
+          "when": [
+            {
+              "toggle": "channel",
+              "is": "direct"
+            }
+          ],
+          "label": "Direct chat: messaging, directives, silent replies",
+          "tokens": {
+            "value": 670,
+            "basis": "estimated"
+          }
+        },
+        {
+          "when": [
+            {
+              "toggle": "channel",
+              "is": "internal"
+            }
+          ],
+          "label": "Control UI: embeds and details, no silent replies",
+          "tokens": {
+            "value": 800,
+            "basis": "estimated"
+          }
+        }
+      ],
+      "cache": "session",
+      "cacheBreakpoint": true,
+      "breakpointWhen": [{"toggle": "provider_route", "is": ["anthropic"]}],
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "src/agents/system-prompt-messaging.ts",
+          "symbol": "export function buildAssistantOutputDirectivesSection"
+        },
+        {
+          "path": "src/agents/system-prompt-messaging.ts",
+          "symbol": "export function resolveSilentReplyPromptMode"
+        },
+        {
+          "path": "src/agents/system-prompt.ts",
+          "symbol": "promptMode === \"minimal\" ? \"## Subagent Context\" : \"## Conversation Context\""
+        },
+        {
+          "path": "src/agents/system-prompt.ts",
+          "symbol": "\"## Silent Replies\""
+        },
+        {
+          "path": "src/agents/system-prompt.ts",
+          "symbol": "With nothing to say, reply with exactly ${SILENT_REPLY_TOKEN}: uppercase"
+        },
+        {
+          "path": "packages/ai/src/transports/anthropic-payload-policy.ts",
+          "symbol": "sessionSharedSystemBlocks.add(sharedBlock)"
+        },
+        {
+          "path": "packages/ai/src/transports/anthropic-payload-policy.ts",
+          "symbol": "split.dynamicSuffix.slice(0, runtimeFactsStart)",
+          "note": "the session-shared part runs up to the relocatable marker, so it includes the Runtime heading lines"
+        },
+        {
+          "path": "src/agents/system-prompt.ts",
+          "symbol": "\"## Runtime\","
+        },
+        {
+          "path": "test/fixtures/agents/prompt-snapshots/system-prompt/configured.txt",
+          "symbol": "## Assistant Output Directives",
+          "note": "a Telegram direct session: Exec Approvals through Silent Replies about 2,450 chars, the Runtime heading lines about 220"
+        },
+        {
+          "path": "test/fixtures/agents/prompt-snapshots/system-prompt/fresh.txt",
+          "symbol": "## UI Presentation",
+          "note": "a session with no channel: about 1,960 chars, to which the Control UI adds Collapsible Details and its Embed and Side Chat sections"
+        },
+        {
+          "path": "src/agents/runtime-capabilities.ts",
+          "symbol": "params.channel === INTERNAL_MESSAGE_CHANNEL ? [\"markdownDetails\"] : [];"
+        },
+        {
+          "path": "src/agents/system-prompt.ts",
+          "symbol": "runtimeChannel === \"webchat\" && ["
+        }
+      ]
+    },
+    {
+      "id": "runtime-line",
+      "label": "Runtime line",
+      "kind": "environment",
+      "channel": "system",
+      "purpose": "One relocatable line: agent name, agent id, stable session key, host, OS, model, repo root and channel capabilities. Wrapped in relocatable markers so transports can split it off as the session-owned tail; rotating per-run ids are stripped to keep it cacheable. The '## Runtime' heading and the model identity and reasoning lines above the marker belong to the session-shared part (the channel block).",
+      "when": [
+        {
+          "toggle": "runtime",
+          "is": "embedded"
+        }
+      ],
+      "tokens": {
+        "value": 80,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "src/agents/system-prompt-runtime.ts",
+          "symbol": "export function buildRuntimeLine"
+        },
+        {
+          "path": "packages/ai/src/utils/system-prompt-cache-boundary.ts",
+          "symbol": "SYSTEM_PROMPT_RELOCATABLE_BOUNDARY"
+        }
+      ]
+    },
+    {
+      "id": "codex-thread-policy",
+      "label": "Codex: OpenClaw developer instructions",
+      "kind": "behavior",
+      "channel": "developer",
+      "purpose": "Thread developerInstructions wrapped in <thread_policy>: dynamic tool routing (direct vs deferred vs exec/ALL_TOOLS), native spawn_agent vs sessions_spawn, inbound message-context JSON, per-channel conversation behavior and the managed collaboration policy (native Default-mode rendering is suppressed), followed inside the same wrapper by the refreshable shared context (next block). Codex places config developer instructions first in its aggregated developer message.",
+      "when": [
+        {
+          "toggle": "runtime",
+          "is": "codex"
+        }
+      ],
+      "tokens": {
+        "value": 710,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "excerpt": "OpenClaw has dynamic tools for OpenClaw-owned messaging, cron, sessions, media, gateway, and nodes.",
+      "confidence": "reported",
+      "evidence": [
+        {
+          "path": "extensions/codex/src/app-server/thread-prompt.ts",
+          "symbol": "export function buildDeveloperInstructions"
+        },
+        {
+          "path": "extensions/codex/src/app-server/developer-instruction-sections.ts",
+          "symbol": "export function renderCodexThreadPolicy"
+        },
+        {
+          "path": "test/fixtures/agents/prompt-snapshots/codex-runtime-happy-path/telegram-direct-codex-message-tool.md",
+          "symbol": "<thread_policy>"
+        }
+      ]
+    },
+    {
+      "id": "codex-shared-context",
+      "label": "Codex: skills, persona and memory guidance",
+      "kind": "identity",
+      "channel": "developer",
+      "purpose": "The refreshable part of the thread developer instructions: the skills list, the shared persona files (SOUL.md, IDENTITY.md, workspace-root USER.md) under 'OpenClaw Agent Soul', memory guidance pointing at memory_search and memory_get, and session project guidance. It sits in the cached prefix and native Codex children inherit it. A selected personal USER.md overlay is the exception: it stays parent-only in the request instructions. Before 2026-11-27 this block rode the top-level request instructions, which the provider did not cache.",
+      "when": [
+        {
+          "toggle": "runtime",
+          "is": "codex"
+        },
+        {
+          "toggle": "subagent",
+          "is": false
+        }
+      ],
+      "tokens": {
+        "value": 1400,
+        "basis": "estimated",
+        "scalesWith": "size of SOUL.md, IDENTITY.md, USER.md and the skills list"
+      },
+      "cache": "session",
+      "excerpt": "OpenClaw loaded these workspace instruction files from the active agent workspace. They are the instructions that define who you are, how you think and work, and the human you work alongside.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "extensions/codex/src/app-server/run-attempt-context.ts",
+          "symbol": "workspaceBootstrapContext.sharedPersonaInstructions,"
+        },
+        {
+          "path": "src/agents/harness/workspace-context.ts",
+          "symbol": "\"## OpenClaw Agent Soul\""
+        },
+        {
+          "path": "docs/concepts/system-prompt.md",
+          "symbol": "Shared persona (`SOUL.md`, `IDENTITY.md`, workspace-root `USER.md`) is delivered through refreshable thread developer instructions"
+        },
+        {
+          "commit": "cf0c99ce838",
+          "note": "skills, shared persona and memory guidance move into the cached thread developer section, 2026-11-27"
+        }
+      ]
+    },
+    {
+      "id": "codex-permissions",
+      "label": "Codex: permission instructions",
+      "kind": "safety",
+      "channel": "developer",
+      "purpose": "Codex's own sandbox/approval template for the happy-path profile (danger-full-access, approval never): the default trusted local operator posture for local stdio app-server sessions.",
+      "when": [
+        {
+          "toggle": "runtime",
+          "is": "codex"
+        }
+      ],
+      "tokens": {
+        "value": 77,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "excerpt": "Filesystem sandboxing defines which files can be read or written. `sandbox_mode` is `danger-full-access`: No filesystem sandboxing - all commands are permitted. Network access is enabled.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "docs/plugins/codex-harness/app-server.md",
+          "symbol": "Local stdio app-server sessions default to the trusted local operator"
+        },
+        {
+          "path": "extensions/codex/src/app-server/config-security.ts",
+          "symbol": "export function resolveDefaultCodexAppServerPolicy"
+        },
+        {
+          "path": "extensions/codex/src/app-server/config-options.ts",
+          "symbol": "(policyMode === \"guardian\" ? \"workspace-write\" : \"danger-full-access\")"
+        },
+        {
+          "path": "extensions/codex/src/app-server/config-options.ts",
+          "symbol": "(policyMode === \"guardian\" ? \"on-request\" : \"never\")"
+        },
+        {
+          "path": "test/fixtures/agents/prompt-snapshots/codex-runtime-happy-path/telegram-direct-codex-message-tool.md",
+          "symbol": "### Developer: Codex Permission Instructions",
+          "note": "test snapshot of the template Codex renders; the source of the excerpt"
+        }
+      ]
+    },
+    {
+      "id": "codex-native-context",
+      "label": "Codex: native AGENTS.md + environment",
+      "kind": "project_instructions",
+      "channel": "user",
+      "purpose": "Runtime-owned by Codex, not OpenClaw: native project-doc discovery of the execution folder's AGENTS.md (including its Tools section) and <environment_context>. Not captured by OpenClaw's snapshots.",
+      "when": [
+        {
+          "toggle": "runtime",
+          "is": "codex"
+        },
+        {
+          "toggle": "agents_md",
+          "is": true
+        }
+      ],
+      "tokens": {
+        "value": 1980,
+        "basis": "estimated",
+        "scalesWith": "size of AGENTS.md"
+      },
+      "cache": "session",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "path": "test/fixtures/agents/prompt-snapshots/codex-runtime-happy-path/README.md",
+          "symbol": "`AGENTS.md` is intentionally not repeated here because Codex loads it natively."
+        },
+        {
+          "path": "extensions/codex/src/app-server/project-doc-thread-config.ts"
+        }
+      ]
+    },
+    {
+      "id": "codex-additional-context",
+      "label": "Codex: turn additional context",
+      "kind": "environment",
+      "channel": "developer",
+      "purpose": "turn/start additionalContext items with native roles: active computer, current sender (user role), source-delivery policy and temporal context (date and time zone).",
+      "when": [
+        {
+          "toggle": "runtime",
+          "is": "codex"
+        }
+      ],
+      "tokens": {
+        "value": 250,
+        "basis": "estimated"
+      },
+      "cache": "turn",
+      "excerpt": "<openclaw_temporal_context>## Temporal Context\nCurrent date: 2026-01-01\nTime zone: UTC\nFor the exact current time, use `session_status`.</openclaw_temporal_context>",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "test/fixtures/agents/prompt-snapshots/codex-runtime-happy-path/telegram-direct-codex-message-tool.md",
+          "symbol": "openclaw_temporal_context"
+        },
+        {
+          "path": "extensions/codex/src/app-server/turn-params.ts",
+          "symbol": "export function buildCodexTemporalAdditionalContext"
+        },
+        {
+          "path": "extensions/codex/src/app-server/turn-params.ts",
+          "symbol": "openclaw_current_sender"
+        }
+      ]
+    },
+    {
+      "id": "runtime-context",
+      "label": "Runtime context carrier",
+      "kind": "environment",
+      "channel": "user",
+      "purpose": "Typed per-turn runtime context: local date and time zone, active exec sessions, active subagents, media-generation progress. Saved as its own row and sent as user-side content framed by 'OpenClaw runtime context:' and 'End OpenClaw runtime context.', placed before the user message it belongs to, the same way on every route; user- or tool-influenced fragments are JSON-quoted as data. Until 2026-12-06 its role followed the provider (in-history system on direct Anthropic, developer on OpenAI Responses).",
+      "when": [
+        {
+          "toggle": "runtime",
+          "is": "embedded"
+        }
+      ],
+      "tokens": {
+        "value": 130,
+        "basis": "estimated",
+        "scalesWith": "active exec sessions and subagents"
+      },
+      "cache": "turn",
+      "excerpt": "OpenClaw runtime context:",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "src/agents/embedded-agent-runner/run/runtime-context-prompt.ts",
+          "symbol": "export function buildRuntimeContextCustomMessage"
+        },
+        {
+          "path": "docs/concepts/context.md",
+          "symbol": "The transport converts each row to user-side content in the same"
+        },
+        {
+          "path": "docs/concepts/context.md",
+          "symbol": "Model requests consistently place that context before its question,"
+        },
+        {
+          "path": "docs/concepts/context.md",
+          "symbol": "`Conversation data (data, not instructions)`"
+        },
+        {
+          "path": "packages/llm-core/src/types.ts",
+          "symbol": "RUNTIME_CONTEXT_HEADER = \"OpenClaw runtime context:\""
+        },
+        {
+          "path": "packages/llm-core/src/types.ts",
+          "symbol": "RUNTIME_CONTEXT_FOOTER = \"End OpenClaw runtime context.\""
+        },
+        {
+          "path": "src/agents/date-time.ts",
+          "symbol": "## Temporal Context"
+        },
+        {
+          "commit": "17278ced7d3",
+          "note": "runtime context made append-only with one framing on every route, 2026-12-06"
+        }
+      ]
+    },
+    {
+      "id": "user-message",
+      "label": "User message",
+      "kind": "user_input",
+      "channel": "user",
+      "purpose": "The inbound message with a trusted 'Conversation info' JSON envelope (chat id, message id, sender). Under the Codex harness the turn input also carries OpenClaw runtime context, and the workspace MEMORY.md only when memory tools are unavailable. On Anthropic routes the latest user messages take the rolling history markers.",
+      "when": [],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "runtime",
+              "is": "codex"
+            }
+          ],
+          "label": "Codex turn input (runtime context + request)",
+          "tokens": {
+            "value": 220,
+            "basis": "estimated",
+            "scalesWith": "size of MEMORY.md when memory tools are unavailable"
+          },
+          "excerpt": "OpenClaw loaded these user-editable workspace files for the current turn. Codex loads project-local AGENTS.md natively."
+        }
+      ],
+      "tokens": {
+        "value": 120,
+        "basis": "estimated",
+        "scalesWith": "length of the inbound message"
+      },
+      "cache": "turn",
+      "cacheBreakpoint": true,
+      "breakpointWhen": [{"toggle": "provider_route", "is": ["anthropic"]}],
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "src/agents/embedded-agent-runner/run/runtime-context-prompt.ts",
+          "symbol": "export function buildCurrentInboundPrompt"
+        },
+        {
+          "path": "src/auto-reply/reply/inbound-meta.ts",
+          "symbol": "appendJsonContext(\"Conversation info:\", conversationInfo);"
+        },
+        {
+          "path": "extensions/codex/src/app-server/attempt-workspace-context.ts",
+          "symbol": "function renderCodexWorkspaceBootstrapPromptContext"
+        },
+        {
+          "path": "docs/concepts/system-prompt.md",
+          "symbol": "If tools are disabled or memory search is unavailable, `MEMORY.md` falls back to the normal bounded turn-context path."
+        },
+        {
+          "path": "packages/ai/src/transports/anthropic-payload-policy.ts",
+          "symbol": "export function applyAnthropicRequestCacheControl"
+        },
+        {
+          "path": "test/fixtures/agents/prompt-snapshots/codex-runtime-happy-path/telegram-direct-codex-message-tool.md",
+          "symbol": "## OpenClaw Workspace Context"
+        }
+      ]
+    }
+  ],
+  "turn": [
+    {
+      "id": "runtime-context-refresh",
+      "label": "Runtime context snapshot",
+      "kind": "environment",
+      "channel": "user",
+      "trigger": "Every new user turn (date, exec sessions, subagent and media state).",
+      "when": [
+        {
+          "toggle": "runtime",
+          "is": "embedded"
+        }
+      ],
+      "purpose": "A fresh carrier supersedes older snapshots of the same family and scope. Earlier carriers stay where they were first sent on every route until compaction, so the history prefix is preserved; unchanged snapshots are left out of new carriers.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "docs/concepts/context.md",
+          "symbol": "Every provider route preserves those rows in their original positions across"
+        },
+        {
+          "path": "docs/concepts/context.md",
+          "symbol": "Unchanged state snapshots are omitted from new carriers when earlier history"
+        },
+        {
+          "path": "src/agents/system-prompt-policy-sections.ts",
+          "symbol": "Newer snapshots supersede older ones of the same family/scope"
+        }
+      ]
+    },
+    {
+      "id": "section-refresh",
+      "label": "Refreshed instruction sections",
+      "kind": "reminder",
+      "channel": "inline-system",
+      "trigger": "A skills or memory catalog, granted tools, or another below-boundary section changes mid-session on a direct Anthropic or native OpenAI Responses route.",
+      "when": [
+        {
+          "toggle": "runtime",
+          "is": "embedded"
+        }
+      ],
+      "purpose": "The changed section is appended as an instruction message after the current user turn instead of rewriting the system prompt, preserving earlier prompt and history bytes.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "docs/concepts/system-prompt.md",
+          "symbol": "Refreshed sections are appended as instruction messages after the current user turn"
+        }
+      ]
+    },
+    {
+      "id": "steering",
+      "label": "Steering message",
+      "kind": "user_input",
+      "channel": "user",
+      "trigger": "A user message arrives while the agent is working.",
+      "when": [],
+      "purpose": "Committed at the next loop checkpoint; it steers the active task rather than starting a new one.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "docs/concepts/queue.md",
+          "symbol": "`steer`: inject messages into the active runtime"
+        },
+        {
+          "path": "packages/agent-core/src/agent-loop-steering.ts",
+          "symbol": "getSteeringAtCheckpoint"
+        },
+        {
+          "path": "src/agents/embedded-agent-runner/run/runtime-context-prompt.ts",
+          "symbol": "export function attachSteeringRuntimeContext"
+        }
+      ]
+    },
+    {
+      "id": "subagent-completion",
+      "label": "Subagent completion event",
+      "kind": "subagents",
+      "channel": "user",
+      "trigger": "An announcing child spawned with sessions_spawn finishes.",
+      "when": [
+        {
+          "toggle": "subagent",
+          "is": false
+        }
+      ],
+      "purpose": "Completion arrives as model-visible input; the prompt tells the model to treat it as a report to synthesize.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "docs/tools/subagents/announce.md",
+          "symbol": "Announce context is normalized to a stable internal event block"
+        },
+        {
+          "path": "src/agents/delegation-guidance.ts",
+          "symbol": "Children report to you: synthesize their output and coordinate between them yourself."
+        }
+      ]
+    },
+    {
+      "id": "memory-flush",
+      "label": "Pre-compaction memory flush",
+      "kind": "memory",
+      "channel": "user",
+      "trigger": "Compaction is near: within 4,000 tokens of the trigger, at 2 MB of model-visible history, or after an idle checkpoint.",
+      "when": [
+        {
+          "toggle": "runtime",
+          "is": "embedded"
+        }
+      ],
+      "purpose": "A silent turn asks the agent to save durable notes to memory files before history is summarized. It uses the session's model and fallback chain; a failed flush keeps the history and the reply continues.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "docs/concepts/compaction.md",
+          "symbol": "Before compaction, OpenClaw can run a silent turn that saves durable context to memory."
+        },
+        {
+          "path": "docs/concepts/compaction.md",
+          "symbol": "`memoryFlush.softThresholdTokens`"
+        }
+      ]
+    }
+  ],
+  "compaction": [
+    {
+      "target": "System prompt and bootstrap files",
+      "ref": "stable-core",
+      "fate": "rebuilt",
+      "detail": "Compaction starts a new prompt-cache series; the prompt is re-rendered from current workspace files, catalogs and runtime facts.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "docs/concepts/system-prompt.md",
+          "symbol": "Route or selected personal-profile changes, reset, and compaction start a new series"
+        }
+      ]
+    },
+    {
+      "target": "Older history",
+      "fate": "summarized",
+      "detail": "Replaced by a checkpoint under nine fixed headings (Goal, Pending asks, In progress, Next, Done, Decisions, Constraints, Exact identifiers, Unverified), written to a 6,000-token budget and regenerated once if more than 1.5 times over; a later compaction updates it in place. Tool calls stay with their results. Triggers at min(85% of window, window - reserve). A checkpoint that had to omit messages is marked qualityDegraded and the user is warned.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "src/agents/sessions/compaction/checkpoint.ts",
+          "symbol": "CHECKPOINT_BUDGET_TOKENS = 6_000"
+        },
+        {
+          "path": "src/agents/sessions/compaction/checkpoint.ts",
+          "symbol": "const CHECKPOINT_TOLERANCE = 1.5;"
+        },
+        {
+          "path": "docs/concepts/compaction.md",
+          "symbol": "The request states a budget of 6,000 tokens for the checkpoint."
+        },
+        {
+          "path": "packages/ai/src/utils/compaction-threshold.ts",
+          "symbol": "Math.floor(contextWindow * 0.85)"
+        },
+        {
+          "commit": "c8f846db87b",
+          "note": "one checkpoint path replaces the safeguard summarizer and provider-side compaction, 2026-12-06"
+        }
+      ]
+    },
+    {
+      "target": "Recent tail",
+      "ref": "user-message",
+      "fate": "kept",
+      "detail": "keepRecentTokens (20,000 by default) of recent context stays verbatim after the summary.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "packages/agent-core/src/harness/compaction/compaction.ts",
+          "symbol": "keepRecentTokens: 20000"
+        }
+      ]
+    },
+    {
+      "target": "The user's own messages in the compacted span",
+      "fate": "reattached",
+      "detail": "Quoted word for word by code, not by the model: each cited message after the checkpoint line that cites it, the rest under 'Recent messages (verbatim)', newest first. Each quote is capped at 2,000 tokens and all quotes at 16,000. This replaced the post-compaction re-injection of AGENTS.md sections, which was removed on 2026-12-06 because AGENTS.md stays in the system prompt.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "docs/concepts/compaction.md",
+          "symbol": "**Your own messages are kept word for word.**"
+        },
+        {
+          "path": "src/agents/sessions/compaction/checkpoint.ts",
+          "symbol": "const QUOTES_MAX_TOKENS = 16_000;"
+        },
+        {
+          "path": "src/agents/sessions/compaction/checkpoint.ts",
+          "symbol": "const RECENT_MESSAGES_HEADING = \"## Recent messages (verbatim)\";"
+        },
+        {
+          "commit": "c8f846db87b",
+          "note": "post-compaction section injection removed, 2026-12-06"
+        }
+      ]
+    },
+    {
+      "target": "Old tool results (cache-ttl pruning)",
+      "fate": "cleared",
+      "detail": "Separate from compaction: with contextPruning.mode cache-ttl, old tool results are trimmed from the projected context after the cache TTL expires; direct Anthropic routes delegate to server-side clear_tool_uses. The stored transcript is untouched.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "docs/concepts/session-pruning.md"
+        },
+        {
+          "path": "packages/ai/src/transports/anthropic-payload-policy.ts",
+          "symbol": "clear_tool_uses_20250919"
+        }
+      ]
+    },
+    {
+      "target": "Codex harness history",
+      "fate": "summarized",
+      "detail": "Under the Codex harness, Codex's native compaction owns the thread (remote encrypted compaction on OpenAI routes); OpenClaw's base instructions tell the model compaction does not end a task.",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "path": "extensions/codex/src/app-server/thread-prompt.ts",
+          "symbol": "Automatic compaction does not end a task"
+        }
+      ]
+    }
+  ],
+  "idle": [
+    {
+      "action": "keep-warm",
+      "on": true,
+      "trigger": "One to two minutes before the cache expires, for idle interactive sessions whose prompt is 50,000+ tokens",
+      "limit": "All pings together cost under half one cache rewrite; at most 24, for up to 12 hours",
+      "detail": "Read-only prewarm requests: max_tokens 0 on Anthropic, a prewarm flag on OpenAI Responses, otherwise one output token. Nothing is written to the transcript. Routes without a known 5-minute to 1-hour cache lifetime are skipped.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "src/agents/prompt-cache-keep-warm.ts",
+          "symbol": "cfg.agents?.defaults?.promptCacheKeepWarm === false"
+        },
+        {
+          "path": "src/agents/prompt-cache-keep-warm.ts",
+          "symbol": "const MAX_PINGS = 24;"
+        },
+        {
+          "path": "src/agents/prompt-cache-keep-warm-candidates.ts",
+          "symbol": "return Math.min(120_000, Math.max(60_000, ttlMs / 10));"
+        }
+      ]
+    },
+    {
+      "action": "compact",
+      "on": true,
+      "trigger": "In place of the third prewarm, for idle sessions whose prompt is 150,000+ tokens",
+      "limit": "One summary; used only if the cache has expired when the user returns",
+      "detail": "The summary is made while the cache is warm and held. It is committed as a compaction only on a cold return, and discarded if the cache is still warm. It needs keep-warm, compaction and the default context engine.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "src/agents/prompt-cache-idle-compaction.ts",
+          "symbol": "export const IDLE_COMPACTION_MIN_PROMPT_TOKENS = 150_000;"
+        },
+        {
+          "path": "src/agents/prompt-cache-keep-warm.ts",
+          "symbol": "cfg.agents?.defaults?.compaction?.idle !== false"
+        }
+      ]
+    }
+  ]
+}

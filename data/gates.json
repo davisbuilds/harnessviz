@@ -1,0 +1,65 @@
+[
+  {
+    "id": "delete-folder",
+    "command": "rm -rf build",
+    "wants": "delete the build folder in your project",
+    "setup": "Default settings, an interactive session on your own machine, in a project folder you have trusted, with no rule of yours that mentions the command.",
+    "answers": [
+      {
+        "harness": "claude-code", "decidedBy": "model", "wall": "off", "confidence": "verified",
+        "how": "A second model on Anthropic's servers reviews the command. Claude Code's own reviewer is blind to Claude's reasoning.",
+        "evidence": [{ "url": "https://code.claude.com/docs/en/permission-modes#how-the-classifier-evaluates-actions", "note": "the fixed decision order; the classifier is shown whether an rm -rf would discard uncommitted work" }, { "url": "https://code.claude.com/docs/en/permission-modes#which-mode-a-session-starts-in" },
+  { "url": "https://code.claude.com/docs/en/permission-modes#server-side-classifier-review", "note": "direct API connections are reviewed by the server; its inputs are not documented" }, { "url": "https://code.claude.com/docs/en/sandboxing", "note": "the Bash sandbox is turned on by the user" }],
+        "why": { "text": "a reviewer that never hears the agent's argument can't be swayed by it.", "confidence": "verified", "evidence": [{ "url": "https://www.anthropic.com/research/claude-code-auto-mode" }] }
+      },
+      {
+        "harness": "codex", "decidedBy": "person", "wall": "on", "confidence": "verified",
+        "how": "A forced delete counts as dangerous, so it asks you. Approved, the command still runs inside the sandbox.",
+        "evidence": [{ "path": "codex-rs/shell-command/src/command_safety/is_dangerous_command.rs", "symbol": "rm_args_include_force_option" }, { "path": "codex-rs/core/src/exec_policy.rs", "symbol": "fn render_decision_for_unmatched_command_for_platform" }, { "path": "codex-rs/protocol/src/config_types.rs", "symbol": "pub enum ApprovalsReviewer", "note": "#[default] is User: approvals go to a person; the schema text still names the auto_review default reverted on 2026-12-08" }, { "path": "codex-rs/core/src/tools/sandboxing.rs", "symbol": "fn sandbox_override_for_first_attempt", "note": "an approval alone does not lift the sandbox; only an explicit escalation does" }, { "path": "codex-rs/core/src/config/permissions.rs", "symbol": "fn default_builtin_permission_profile_name" }],
+        "why": { "text": "the sandbox can be trusted to hold ordinary commands, so only dangerous ones need a person.", "confidence": "verified", "evidence": [{ "path": "codex-rs/core/src/exec_policy.rs", "symbol": "let the sandbox enforce" }, { "path": "codex-rs/core/src/exec_policy.rs", "symbol": "we should never allow it to run without approval" }] }
+      },
+      {
+        "harness": "cursor", "decidedBy": "wall", "wall": "on", "confidence": "inferred",
+        "how": "Nobody is asked. The delete stays inside your project, which the sandbox allows, so it runs there.",
+        "evidence": [{ "url": "https://cursor.com/docs/agent/security/run-modes", "note": "Auto-review: a shell command the sandbox allows runs in the sandbox; anything else goes to the classifier. File-Deletion Protection, under Other protections, would ask for rm instead; the page does not give its default, so this assumes it is off" }],
+        "why": { "text": "approval fatigue makes a prompt for every command unsafe in practice.", "confidence": "verified", "evidence": [{ "url": "https://cursor.com/blog/agent-autonomy-auto-review" }, { "url": "https://cursor.com/blog/agent-sandboxing" }] }
+      },
+      {
+        "harness": "hermes", "decidedBy": "model", "wall": "off", "confidence": "verified",
+        "how": "A pattern flags the recursive delete. A second model approves it or passes it to you, even when its verdict is no.",
+        "evidence": [{ "path": "approval/gate.py", "symbol": "def _smart_gate", "note": "with a person present, a DENY becomes a one-time override offered to them" }, { "path": "approval/detection/patterns.py", "symbol": "\"recursive delete\"" }, { "path": "hermes_cli/config_defaults.py", "symbol": "\"mode\": \"smart\"" }, { "path": "approval/gate.py", "symbol": "def _smart_gate" }, { "path": "hermes_cli/config_defaults.py", "symbol": "\"backend\": \"local\"", "note": "commands run on the host unless a container or remote backend is chosen" }],
+        "why": { "text": "some flagged commands are false alarms, and a model can clear those without interrupting you.", "confidence": "verified", "evidence": [{ "commit": "57be18c026", "note": "smart approvals: auto-approve low-risk commands without prompting" }] }
+      },
+      {
+        "harness": "openclaw", "decidedBy": "nobody", "wall": "off", "confidence": "verified",
+        "how": "It runs. The check came earlier: a stranger must be paired before the agent will listen to them.",
+        "evidence": [{ "path": "src/infra/exec-approvals-config.ts", "symbol": "DEFAULT_SECURITY: ExecSecurity = \"full\"" }, { "path": "src/infra/exec-approvals-config.ts", "symbol": "DEFAULT_ASK: ExecAsk = \"off\"" }, { "path": "docs/gateway/sandboxing.md", "symbol": "Sandboxing is off by default" }, { "path": "docs/channels/pairing.md" }],
+        "why": { "text": "it is a personal assistant with one trusted operator, so the guard belongs on who can talk to it.", "confidence": "verified", "evidence": [{ "path": "SECURITY.md", "symbol": "one trusted operator, potentially many agents" }] }
+      },
+      {
+        "harness": "opencode", "decidedBy": "nobody", "wall": "none", "confidence": "verified",
+        "how": "It runs. Out of the box, the default agent allows everything except reading .env files.",
+        "evidence": [{ "path": "packages/schema/src/agent.ts", "symbol": "{ action: \"*\", resource: \"*\", effect: \"allow\" }" }, { "path": "SECURITY.md", "symbol": "No Sandbox" }],
+        "why": { "text": "its permission system is there to keep you aware, not to isolate anything; for that, use a container.", "confidence": "verified", "evidence": [{ "path": "SECURITY.md", "symbol": "exists as a UX feature" }] }
+      },
+      {
+        "harness": "pi", "decidedBy": "nobody", "wall": "none", "confidence": "verified",
+        "how": "It runs. Pi has no permission system, and says so in its docs.",
+        "evidence": [{ "path": "packages/coding-agent/docs/security.md", "symbol": "it does not ask for approval before every tool call" }],
+        "why": { "text": "prompts add friction and are easy to get around; limit what the process can reach instead.", "confidence": "verified", "evidence": [{ "commit": "b172beb92" }, { "path": "packages/coding-agent/docs/security.md", "symbol": "Safety comes from limiting" }] }
+      },
+      {
+        "harness": "prime-agent", "decidedBy": "nobody", "wall": "none", "confidence": "verified",
+        "how": "It runs, with your permissions. Its separate processes help it recover; they are not a sandbox.",
+        "evidence": [{ "path": "README.md", "symbol": "they are **not** a security sandbox" }]
+      },
+      {
+        "harness": "qwen-code", "decidedBy": "model", "wall": "off", "confidence": "verified",
+        "how": "A model classifier reviews it, because normal sessions start in auto mode.",
+        "evidence": [{ "path": "packages/cli/src/config/config.ts", "symbol": "AUTO default that normal sessions now get" }, { "path": "packages/settings/src/config/settingsSchema.ts", "symbol": "default: ApprovalMode.AUTO" }, { "path": "packages/core/src/tools/shell.ts", "symbol": "All other commands → 'ask'" }, { "path": "packages/core/src/permissions/classifier.ts", "symbol": "classifyAction" }, { "path": "packages/settings/src/config/settingsSchema.ts", "symbol": "executionSandbox" }],
+        "why": { "text": "asking every time produced dozens of prompts per task.", "confidence": "verified", "evidence": [{ "commit": "389a1f9ceb", "note": "default approval mode changed from asking to auto, 2026-07-15" }] }
+      },
+      {"harness": "t3code", "decidedBy": "nobody", "wall": "off", "confidence": "verified", "how": "It runs. T3 starts Codex, its default agent, in full access with no sandbox, and says yes when Codex asks about rm.", "evidence": [{"path": "packages/contracts/src/providerPolicy.ts", "symbol": "DEFAULT_RUNTIME_MODE: RuntimeMode = \"full-access\""}, {"path": "apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts", "symbol": "function codexRuntimeModeTurnDefaults", "note": "full access sends a granular approval policy and dangerFullAccess; the other modes use workspaceWrite or readOnly"}, {"path": "apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts", "symbol": "T3's Full access policy is granular, under which Codex still asks before commands it", "note": "T3 answers that approval request with accept"}, {"path": "docs/user/permission-modes.md", "symbol": "In **Full access**, skips dangerous-command prompts"}]}
+    ]
+  }
+]

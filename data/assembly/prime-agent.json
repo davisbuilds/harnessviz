@@ -1,0 +1,1073 @@
+{
+  "harness": "prime-agent",
+  "basis": "source",
+  "summary": "Prime Agent sends one tool, python_repl, and a large static system prompt (about 8,000 tokens of core, usage and opinionated layers) that documents the whole REPL API. It is built at session start, and rebuilt only on a model switch, with every session-specific value in a tail after the static layers. Continual-harness state never touches that prompt: it arrives as a [harness-digest] user message at cold boundaries and as refinement notices, so refinement and compaction both leave the cached prefix intact. Machine notices (bash and cell completions, agent messages, child exits, heartbeats) collect in a per-session inbox and reach the model as <harness_notice> wake rows. Most of Pi's assembly is gone (XML sections, patches, docs pointers), but Pi's Anthropic cache-marker layout, skill-inventory format and compaction defaults survive the Rust port. The markers go out only to Claude: the default model, GLM 5.3 on Prime Inference over OpenAI chat completions, gets none.",
+  "toggles": [
+    {
+      "id": "project_instructions",
+      "label": "AGENTS.md / CLAUDE.md present",
+      "description": "An AGENTS.md, AGENTS.MD, CLAUDE.md or CLAUDE.MD in the agent dir or any directory from cwd up.",
+      "default": true,
+      "generic": "project_instructions"
+    },
+    {
+      "id": "skills",
+      "label": "Built-in skills loaded",
+      "description": "The 15 bundled skills (agent-message, compact, edit, goal, refine, mcp, factory, artifact, attach-video, ...) load by default (enableBuiltinSkills, default true); websearch joins only when a search key exists. Off = --no-skills or the setting disabled.",
+      "default": true,
+      "generic": "skills"
+    },
+    {
+      "id": "mcp_servers",
+      "label": "Generic MCP servers enabled",
+      "description": "User-configured generic MCP servers. They never become model tools; the prompt says to reach them through the pre-imported Python `mcp` object.",
+      "default": false,
+      "generic": "mcp_servers"
+    },
+    {
+      "id": "custom_system_prompt",
+      "label": "--system-prompt",
+      "description": "A replacement prompt takes the place of the whole static prefix (core, usage, opinionated, model extras). The dynamic tail still renders.",
+      "default": false,
+      "generic": "custom_system_prompt"
+    },
+    {
+      "id": "append_system",
+      "label": "--append-system-prompt",
+      "description": "Appended text, rendered as the last segment of the dynamic tail.",
+      "default": false
+    },
+    {
+      "id": "subagent",
+      "label": "Running as a child agent",
+      "description": "A session spawned by rlm.spawn at depth > 0: the session-role segment adds child doctrine and the first prompt is labeled [task from parent].",
+      "default": false,
+      "generic": "subagent"
+    },
+    {
+      "id": "non_interactive",
+      "label": "Print mode (daemonless)",
+      "description": "prime-agent -p with no daemon running (with one running, print mode now goes through it): no heartbeats and no inbox; a background bash completion wakes the run with a queued completion notice only while the run is still open. The session-role segment says so.",
+      "default": false,
+      "generic": "non_interactive"
+    },
+    {
+      "id": "continual_harness",
+      "label": "Continual harness on",
+      "description": "The harnessRefinements master switch (default true). On, the session opens with a [harness-digest] message and refinements leave notices; off, all harness rows are filtered out of model context.",
+      "default": true,
+      "generic": "memory"
+    },
+    {
+      "id": "saved_entries",
+      "label": "Harness has saved entries",
+      "description": "Earlier sessions or refinements saved memories, prompt notes, skills, subagent specs or factories, so the digest lists them (top 3 per kind, ranked against the goal and recent text) instead of 'No saved harness entries yet.'",
+      "default": false
+    },
+    {
+      "id": "model_family",
+      "label": "Model family",
+      "description": "The session's model, which picks the per-model prompt additions in model_prompts.toml and the cache markers. glm-5-3 = z-ai/glm-5.3 on Prime Inference, the default when it is available: bash-over-subprocess.md, over OpenAI chat completions with no cache markers. claude = Claude on the Anthropic API, which carries Pi's three markers and no model rule. gemini-4-neon = the google default, neon-async-v2.md and no markers. other = any model no bundled rule matches. Users can add rules in their agent dir.",
+      "options": [
+        "glm-5-3",
+        "claude",
+        "gemini-4-neon",
+        "other"
+      ],
+      "cacheDomain": true,
+      "default": "glm-5-3"
+    },
+    {
+      "id": "subagent_effort",
+      "label": "subagentEffort",
+      "description": "The delegation hyperparameter (defaultSubagentEffort setting or --subagent-effort). Unset adds no layer; off, low, medium or high adds a segment saying how readily to spawn. Children inherit it one rung lower.",
+      "options": [
+        "unset",
+        "off",
+        "low",
+        "medium",
+        "high"
+      ],
+      "default": "unset"
+    }
+  ],
+  "request": [
+    {
+      "id": "python-repl-tool",
+      "label": "python_repl (the only tool)",
+      "kind": "tool_schemas",
+      "channel": "tools",
+      "purpose": "The single model-visible tool: `code` plus an optional `timeout` (seconds before a still-running cell auto-backgrounds) and, since 2026-11-27, an optional `stop_cell` that stops a backgrounded cell first. Everything else (bash, edit, subagents, MCP, memory, compaction, goals) is a Python function inside the persistent REPL, documented in the core layer rather than declared as tools. On the Anthropic API it carries the tools cache marker; the default GLM route over OpenAI chat completions sends none.",
+      "when": [],
+      "tokens": {
+        "value": 400,
+        "basis": "estimated"
+      },
+      "cache": "global",
+      "cacheBreakpoint": true,
+      "breakpointWhen": [{"toggle": "model_family", "is": ["claude"]}],
+      "excerpt": "Execute Python code in a persistent Python REPL. Top-level `await` is supported. Variables, imports, and loaded data persist across calls",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/tools/ipython.rs",
+          "symbol": "pub fn ipython_tool_description"
+        },
+        {
+          "path": "crates/pa-core/src/tools/ipython.rs",
+          "symbol": "pub fn ipython_tool_schema"
+        },
+        {
+          "path": "crates/pa-ai/src/providers/anthropic/convert.rs",
+          "symbol": "pub fn convert_tools"
+        },
+        {
+          "path": "crates/pa-ai/src/providers/openai_completions/mod.rs",
+          "symbol": "pub fn detect_compat",
+          "note": "Anthropic-format cache_control only for anthropic/ model IDs on OpenRouter or Prime Inference"
+        }
+      ]
+    },
+    {
+      "id": "core-layer",
+      "label": "Core layer (REPL API reference)",
+      "kind": "tool_guidance",
+      "channel": "system",
+      "purpose": "core.md: the harness self-description and the full programmatic-tool reference: bash() handles, edit, attach_image and attach_video, the agent inbox (rlm.inbox), rlm.spawn and the subagent family (spawn_many, collect), agent_message and the shared rlm.board, the continual-harness API (rlm.harness.*), compaction, goal, heartbeat, artifacts, MCP, skills. It is the model-facing RLM surface. Static and identical across sessions; the cache-safety test pins that no session value leaks in.",
+      "when": [],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "custom_system_prompt",
+              "is": true
+            }
+          ],
+          "label": "--system-prompt replaces the whole static prefix",
+          "tokens": {
+            "value": 500,
+            "basis": "estimated",
+            "scalesWith": "size of the custom prompt"
+          }
+        }
+      ],
+      "tokens": {
+        "value": 5730,
+        "basis": "estimated"
+      },
+      "cache": "global",
+      "excerpt": "The prime-agent harness has one tool: `python_repl`, a persistent CPython REPL. All other tools are \"programmatic tools\", functions inside the Python REPL",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/prompts/layers/core.md"
+        },
+        {
+          "path": "crates/pa-core/src/prompts/layers.rs",
+          "symbol": "pub const CORE_LAYER"
+        },
+        {
+          "path": "crates/pa-core/src/prompts/system_prompt.rs",
+          "symbol": "pub fn system_prompt_breakdown"
+        }
+      ]
+    },
+    {
+      "id": "usage-layer",
+      "label": "Usage layer (mandatory rules)",
+      "kind": "behavior",
+      "channel": "system",
+      "purpose": "usage.md: mandatory rules, overridable only by clear user intent: lean memories, goals only on request, bash() never subprocess, keep read and search results in named variables, prefer await asyncio.sleep() over blocking time.sleep().",
+      "when": [
+        {
+          "toggle": "custom_system_prompt",
+          "is": false
+        }
+      ],
+      "tokens": {
+        "value": 1640,
+        "basis": "estimated"
+      },
+      "cache": "global",
+      "excerpt": "The following are mandatory rules, only to be overridden by clear user intent.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/prompts/layers/usage.md"
+        },
+        {
+          "path": "crates/pa-core/src/prompts/layers.rs",
+          "symbol": "pub const USAGE_LAYER"
+        }
+      ]
+    },
+    {
+      "id": "opinionated-layer",
+      "label": "Opinionated layer (defaults)",
+      "kind": "output_style",
+      "channel": "system",
+      "purpose": "opinionated.md: soft guidelines (f-strings in bash, simplified technical English for prose) that clear user instructions override.",
+      "when": [
+        {
+          "toggle": "custom_system_prompt",
+          "is": false
+        }
+      ],
+      "tokens": {
+        "value": 600,
+        "basis": "estimated"
+      },
+      "cache": "global",
+      "excerpt": "The following guidelines to agents have been shown to improve results on average. Agents should consider using them where appropriate. Clear user instructions always override these defaults.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/prompts/layers/opinionated.md"
+        },
+        {
+          "path": "crates/pa-core/src/prompts/layers.rs",
+          "symbol": "pub const OPINIONATED_LAYER"
+        }
+      ]
+    },
+    {
+      "id": "model-prompts",
+      "label": "Per-model additions",
+      "kind": "behavior",
+      "channel": "system",
+      "purpose": "The last static segment: files selected by model glob from model_prompts.toml. Still part of the cached prefix, which is identical for every session on the same model.",
+      "when": [
+        {
+          "toggle": "custom_system_prompt",
+          "is": false
+        },
+        {
+          "toggle": "model_family",
+          "is": [
+            "glm-5-3",
+            "gemini-4-neon"
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "model_family",
+              "is": "gemini-4-neon"
+            }
+          ],
+          "label": "gemini-4-neon*: neon-async-v2.md",
+          "tokens": {
+            "value": 207,
+            "basis": "estimated"
+          },
+          "excerpt": "If the user asks for all answers in one reply and a command takes under ~25 seconds, run `r = await bash('''...''')` directly in one cell"
+        }
+      ],
+      "tokens": {
+        "value": 116,
+        "basis": "estimated"
+      },
+      "cache": "global",
+      "excerpt": "Never run shell commands through `subprocess`, `os.system`, or a helper that wraps them, even when you need the output.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/prompts/layers/model_prompts.toml",
+          "symbol": "match = [\"glm-5.3*\"]"
+        },
+        {
+          "path": "crates/pa-core/src/prompts/layers/bash-over-subprocess.md"
+        },
+        {
+          "path": "crates/pa-core/src/prompts/model_prompts.rs",
+          "symbol": "fn shipped_glm_bash_rule_applies_to_glm_models_only"
+        },
+        {
+          "path": "crates/pa-core/src/models/resolver.rs",
+          "symbol": "pub const PRIME_INFERENCE_DEFAULT_MODEL_ID: &str = \"z-ai/glm-5.3\";",
+          "note": "find_preferred_default_model picks this model first"
+        },
+        {
+          "path": "crates/pa-core/src/prompts/layers/model_prompts.toml",
+          "symbol": "match = [\"gemini-4-neon*\"]"
+        },
+        {
+          "path": "crates/pa-core/src/prompts/layers/neon-async-v2.md"
+        }
+      ]
+    },
+    {
+      "id": "packages",
+      "label": "Pre-installed packages",
+      "kind": "environment",
+      "channel": "system",
+      "purpose": "First segment of the dynamic tail: the 13 packages the kernel bootstraps (Pillow joined on 2026-11-24) and how to add more. Classed as dynamic, but the text is constant per release.",
+      "when": [],
+      "tokens": {
+        "value": 70,
+        "basis": "estimated"
+      },
+      "cache": "global",
+      "excerpt": "Install additional packages with `uv pip install <pkg>` (this is a uv-managed venv with no pip module).",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/prompts/system_prompt.rs",
+          "symbol": "fn packages_section"
+        },
+        {
+          "path": "crates/pa-core/src/kernel/bootstrap/mod.rs",
+          "symbol": "DEFAULT_RLM_EXTRA_PACKAGES"
+        }
+      ]
+    },
+    {
+      "id": "project-context",
+      "label": "# Project Context",
+      "kind": "project_instructions",
+      "channel": "system",
+      "purpose": "Context files as markdown headings (## <path>), not Pi's XML tags. Same root-first walk as Pi, without AGENTS.override.md.",
+      "when": [
+        {
+          "toggle": "project_instructions",
+          "is": true
+        }
+      ],
+      "tokens": {
+        "value": 1000,
+        "basis": "estimated",
+        "scalesWith": "size of AGENTS.md / CLAUDE.md files"
+      },
+      "cache": "session",
+      "excerpt": "\"# Project Context\".to_string(),",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/prompts/system_prompt.rs",
+          "symbol": "fn context_files_section"
+        },
+        {
+          "path": "crates/pa-core/src/resources/mod.rs",
+          "symbol": "CONTEXT_FILE_CANDIDATES"
+        }
+      ]
+    },
+    {
+      "id": "skills-inventory",
+      "label": "<available_skills>",
+      "kind": "skills",
+      "channel": "system",
+      "purpose": "Pi's skill inventory format, extended with <type> and <python_import>: Python skills are pre-imported in the kernel and called directly. The 15 default bundled skills alone are about 1,850 tokens, the largest dynamic segment.",
+      "when": [
+        {
+          "toggle": "skills",
+          "is": true
+        }
+      ],
+      "tokens": {
+        "value": 1850,
+        "basis": "estimated",
+        "scalesWith": "number of skills (bundled 15 plus user and project skills)"
+      },
+      "cache": "session",
+      "excerpt": "Skills with a python_import are prepared in the persistent Python kernel when available and can be called directly by that import name.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/skills/mod.rs",
+          "symbol": "pub fn format_skills_for_prompt"
+        },
+        {
+          "path": "crates/pa-core/src/packages/manager.rs",
+          "symbol": "fn enable_builtin_skills"
+        },
+        {
+          "path": "skills/refine/SKILL.md"
+        }
+      ]
+    },
+    {
+      "id": "mcp-servers",
+      "label": "# Generic MCP Connections",
+      "kind": "mcp",
+      "channel": "system",
+      "purpose": "Names the enabled servers and the two calls to reach them. MCP tool schemas never enter the request; the model discovers them at runtime from Python.",
+      "when": [
+        {
+          "toggle": "mcp_servers",
+          "is": true
+        }
+      ],
+      "tokens": {
+        "value": 120,
+        "basis": "estimated",
+        "scalesWith": "number of enabled servers (about 40 tokens each)"
+      },
+      "cache": "session",
+      "excerpt": "Generic MCP connections are accessed through the pre-imported Python `mcp` object in the Python REPL, not as top-level native tool namespaces or installed Python skills.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/prompts/system_prompt.rs",
+          "symbol": "fn format_generic_mcp_guidance"
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "label": "Environment",
+      "kind": "environment",
+      "channel": "system",
+      "purpose": "UTC date, cwd, the conversation log path and whether the model can see images. Built once when the session starts, so the date is frozen for the session.",
+      "when": [],
+      "tokens": {
+        "value": 60,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "excerpt": "format!(\"Current date: {}\", today()),\n        format!(\"Working directory: {cwd}\"),\n        format!(\"Conversation log: {messages_path}\"),",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/prompts/system_prompt.rs",
+          "symbol": "fn environment_section"
+        },
+        {
+          "path": "crates/pa-core/src/session_engine/engine.rs",
+          "symbol": "let system_prompt = crate::prompts::system_prompt::build_system_prompt("
+        }
+      ]
+    },
+    {
+      "id": "session-role",
+      "label": "Session role (RLM depth)",
+      "kind": "subagents",
+      "channel": "system",
+      "purpose": "Recursion depth, the agent-inbox note, the bash() wait-window contract and the cell auto-background rule. A child adds that a parent spawned it and how to reply; print mode swaps the inbox note for the daemonless wake-up facts.",
+      "when": [],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "subagent",
+              "is": true
+            }
+          ],
+          "label": "Child: depth N (not root), reply via agent_message",
+          "tokens": {
+            "value": 570,
+            "basis": "estimated"
+          },
+          "excerpt": "\"You are a child agent spawned by your parent agent. Task prompts are labeled `[task from parent]`.\""
+        },
+        {
+          "when": [
+            {
+              "toggle": "non_interactive",
+              "is": true
+            }
+          ],
+          "label": "Daemonless: no heartbeats or inbox; queued completions",
+          "tokens": {
+            "value": 390,
+            "basis": "estimated"
+          }
+        }
+      ],
+      "tokens": {
+        "value": 440,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "cacheBreakpoint": "system-end",
+      "breakpointWhen": [{"toggle": "model_family", "is": ["claude"]}],
+      "excerpt": "\"Recursive agent depth: {depth}{}\",",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/prompts/system_prompt.rs",
+          "symbol": "fn session_role_section"
+        },
+        {
+          "path": "crates/pa-core/src/prompts/system_prompt.rs",
+          "symbol": "This session has an agent inbox"
+        }
+      ]
+    },
+    {
+      "id": "subagent-effort",
+      "label": "# Subagent effort",
+      "kind": "subagents",
+      "channel": "system",
+      "purpose": "Added on 2026-12-11 and present only when subagentEffort is set: a short rule set on how readily to delegate, from no spawning unless asked (off) to splitting a multi-part task into 2-4 parallel workers on the first or second turn (high), naming rlm.spawn_many, rlm.collect and rlm.board. Unset, the prompt stays byte-identical.",
+      "when": [
+        {
+          "toggle": "subagent_effort",
+          "is": [
+            "off",
+            "low",
+            "medium",
+            "high"
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "subagent_effort",
+              "is": "medium"
+            }
+          ],
+          "label": "medium: fan out independent parts",
+          "tokens": {
+            "value": 100,
+            "basis": "estimated"
+          }
+        },
+        {
+          "when": [
+            {
+              "toggle": "subagent_effort",
+              "is": "high"
+            }
+          ],
+          "label": "high: decompose on the first or second turn",
+          "tokens": {
+            "value": 185,
+            "basis": "estimated"
+          }
+        }
+      ],
+      "tokens": {
+        "value": 40,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "cacheBreakpoint": "system-end",
+      "breakpointWhen": [{"toggle": "model_family", "is": ["claude"]}],
+      "excerpt": "format!(\"# Subagent effort: {effort}\\n\\n{body}\")",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/prompts/system_prompt.rs",
+          "symbol": "fn subagent_effort_section"
+        },
+        {
+          "path": "crates/pa-core/src/prompts/system_prompt.rs",
+          "symbol": "\"subagent-effort\","
+        },
+        {
+          "path": "crates/pa-core/src/settings/manager.rs",
+          "symbol": "pub fn get_default_subagent_effort"
+        }
+      ]
+    },
+    {
+      "id": "appended-prompt",
+      "label": "Appended prompt",
+      "kind": "behavior",
+      "channel": "system",
+      "purpose": "--append-system-prompt text, last in the tail. On Anthropic with an API key, the whole assembled prompt is one system text block with one cache marker after it.",
+      "when": [
+        {
+          "toggle": "append_system",
+          "is": true
+        }
+      ],
+      "tokens": {
+        "value": 200,
+        "basis": "estimated",
+        "scalesWith": "size of the appended text"
+      },
+      "cache": "session",
+      "cacheBreakpoint": "system-end",
+      "breakpointWhen": [{"toggle": "model_family", "is": ["claude"]}],
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/prompts/system_prompt.rs",
+          "symbol": "\"appended-prompt\""
+        },
+        {
+          "path": "crates/pa-ai/src/providers/anthropic/params.rs",
+          "symbol": "pub(crate) fn build_params"
+        }
+      ]
+    },
+    {
+      "id": "harness-digest",
+      "label": "[harness-digest]",
+      "kind": "memory",
+      "channel": "user",
+      "purpose": "The continual harness state (memories, prompt notes, skill and subagent specs, factories, recent refinements) delivered in-context as the first message, not in the system prompt. Since 71766abb2 a refinement never rewrites the prompt, so the provider prefix cache survives every refinement. Even an empty harness renders about 660 tokens of routing and call-contract text.",
+      "when": [
+        {
+          "toggle": "continual_harness",
+          "is": true
+        }
+      ],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "saved_entries",
+              "is": true
+            }
+          ],
+          "label": "Populated: top 3 per kind + 10 refinements, ranked",
+          "tokens": {
+            "value": 1900,
+            "basis": "estimated",
+            "scalesWith": "saved entries (3 per kind, 140-char summaries) and refinement events (10)"
+          }
+        }
+      ],
+      "tokens": {
+        "value": 660,
+        "basis": "estimated"
+      },
+      "cache": "session",
+      "excerpt": "The base system prompt is immutable; prompt entries below are supplemental notes only.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/session_engine/harness_digest.rs",
+          "symbol": "pub fn harness_digest_prompt_row"
+        },
+        {
+          "path": "crates/pa-core/src/session_engine/harness_digest.rs",
+          "symbol": "pub(crate) async fn pending_digest_prompt_row"
+        },
+        {
+          "path": "crates/pa-core/src/refinement/ranking.rs",
+          "symbol": "pub fn format_harness_state_for_prompt"
+        },
+        {
+          "path": "crates/pa-core/src/session_engine/messages.rs",
+          "symbol": "HARNESS_DIGEST_PREFIX"
+        },
+        {
+          "commit": "71766abb2",
+          "note": "Static system prompt across refinements; harness state moves in-context (RES-1318), 2026-09-09"
+        }
+      ]
+    },
+    {
+      "id": "user-message",
+      "label": "User message",
+      "kind": "user_input",
+      "channel": "user",
+      "purpose": "The prompt. It is not bound to a REPL variable (unlike the RLM paper's `context`); the model reaches long history through rlm.session.messages instead. On Anthropic the last user message carries the conversation cache marker.",
+      "when": [],
+      "variants": [
+        {
+          "when": [
+            {
+              "toggle": "subagent",
+              "is": true
+            }
+          ],
+          "label": "Child kickoff: [task from parent]",
+          "excerpt": "let kickoff_content = format!(\"[task from parent]\\n\\n{prompt}\");"
+        }
+      ],
+      "tokens": {
+        "value": 50,
+        "basis": "estimated",
+        "scalesWith": "length of the user's prompt"
+      },
+      "cache": "turn",
+      "cacheBreakpoint": true,
+      "breakpointWhen": [{"toggle": "model_family", "is": ["claude"]}],
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-ai/src/providers/anthropic/convert.rs",
+          "symbol": "Add cache_control to the last user message to cache conversation history."
+        },
+        {
+          "path": "crates/pa-daemon/src/rlm_children/host.rs",
+          "symbol": "[task from parent]"
+        }
+      ]
+    }
+  ],
+  "turn": [
+    {
+      "id": "refinement-notice",
+      "label": "[auto/user/self-refinement]",
+      "kind": "memory",
+      "channel": "user",
+      "trigger": "A refinement applies at least one edit: auto-refine after compaction, the /refine command, or the agent's refine.run() at turn end. Zero-edit refinements emit nothing.",
+      "when": [
+        {
+          "toggle": "continual_harness",
+          "is": true
+        }
+      ],
+      "purpose": "How the continual harness changes the prompt within a session: an appended user message listing the applied edits, while the system prompt stays byte-identical. New entries reach the digest at the next cold boundary.",
+      "tokens": {
+        "value": 150,
+        "basis": "estimated",
+        "scalesWith": "number of applied edits"
+      },
+      "excerpt": "\"[{}-refinement]\\n\\n{}\",",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/session_engine/refine.rs",
+          "symbol": "pub fn create_refinement_notice_message"
+        },
+        {
+          "path": "crates/pa-core/src/refinement/mod.rs",
+          "symbol": "pub fn format_refinement_notice_body"
+        }
+      ]
+    },
+    {
+      "id": "digest-refresh",
+      "label": "Fresh digest on resume",
+      "kind": "memory",
+      "channel": "user",
+      "trigger": "A session is resumed and the newest in-context digest's state fingerprint no longer matches the harness state on disk.",
+      "when": [
+        {
+          "toggle": "continual_harness",
+          "is": true
+        }
+      ],
+      "purpose": "Appends a re-ranked digest at the tail. Built contexts keep only the newest digest, so the older row drops out.",
+      "tokens": {
+        "value": 660,
+        "basis": "estimated",
+        "scalesWith": "saved harness entries"
+      },
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/session_engine/harness_digest.rs",
+          "symbol": "pub(crate) async fn ensure_harness_digest_context"
+        },
+        {
+          "path": "crates/pa-core/src/session_engine/harness_digest.rs",
+          "symbol": "async fn append_stale_harness_digest"
+        },
+        {
+          "path": "crates/pa-core/src/session/mod.rs",
+          "symbol": "fn context_keeps_only_the_newest_harness_digest"
+        },
+        {
+          "path": "crates/pa-core/src/session/mod.rs",
+          "symbol": "Only the newest harness digest belongs in the built context"
+        }
+      ]
+    },
+    {
+      "id": "bash-done",
+      "label": "[bash-done]",
+      "kind": "environment",
+      "channel": "user",
+      "trigger": "A background bash() command finishes after its await window passed (30 s when quiet, down to 1 s with 16 or more concurrent jobs or subagents) or after the cell that started it returned.",
+      "purpose": "Wakes the agent to collect the result. Since 2026-12-07 a closed <harness_notice> tag replaces the old [bash-done] bracket header, to stop models continuing fake notices. In daemon sessions it reaches the model as an item of an inbox wake row; reading the handle's result first withdraws it.",
+      "tokens": {
+        "value": 40,
+        "basis": "estimated"
+      },
+      "excerpt": "\"<harness_notice kind=\\\"bash_completed\\\" pid=\\\"{pid}\\\" exit_code=\\\"{exit_code}\\\"{stopped_attr}>\\nCommand: {encoded_command}\\n</harness_notice>\"",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/session_engine/messages.rs",
+          "symbol": "pub fn create_async_bash_completion_message_with_provenance"
+        },
+        {
+          "path": "prime-agent-runtime/src/rlm/bash.py",
+          "symbol": "_YIELD_AFTER_SECONDS = 30.0"
+        },
+        {
+          "commit": "683254fae",
+          "note": "dynamic bash wait; <harness_notice> tags replace bracket headers, 2026-12-07"
+        }
+      ]
+    },
+    {
+      "id": "inbox-notice",
+      "label": "<harness_notice kind=\"inbox\">",
+      "kind": "environment",
+      "channel": "user",
+      "trigger": "Machine notices and agent messages arrive in the session's durable inbox (bash and cell completions, agent messages, child exits and failures, heartbeat fires, factory milestones). One wake row per batch; an idle session waits 5 s first, 30 s for a successful bash completion, and takes a heartbeat at once.",
+      "when": [
+        {
+          "toggle": "non_interactive",
+          "is": false
+        }
+      ],
+      "purpose": "The agent inbox, on by default since 2026-11-19 (it then covered only bash and factory notices). Since 2026-12-07 a batch of one or two items is inlined under the row and a larger batch shows only its successful bash completions, one line each; bursts of 4 or more arrivals in 5 s, or 16 or more active agents, get a summary-only row. The agent drains what waits with rlm.inbox.read().",
+      "tokens": {
+        "value": 60,
+        "basis": "estimated",
+        "scalesWith": "inlined items (up to 2, each with a 5-line, 400-byte output tail)"
+      },
+      "excerpt": "\"<harness_notice kind=\\\"inbox\\\" time=\\\"{window} UTC\\\">{summary}; total waiting: {total_waiting}. Call `await rlm.inbox.read()` to drain waiting messages.</harness_notice>\"",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/session_engine/inbox.rs",
+          "symbol": "pub fn arrival_notice"
+        },
+        {
+          "path": "crates/pa-daemon/src/worker/inbox_router.rs",
+          "symbol": "const INLINE_ITEM_LIMIT: usize = 2;"
+        },
+        {
+          "path": "crates/pa-core/src/settings/manager.rs",
+          "symbol": "pub fn get_agent_inbox_enabled"
+        },
+        {
+          "path": "crates/pa-core/src/settings/types.rs",
+          "symbol": "pub const DEFAULT_AGENT_INBOX_BURST_THRESHOLD: usize = 4;"
+        },
+        {
+          "path": "crates/pa-core/src/settings/types.rs",
+          "symbol": "pub const DEFAULT_AGENT_INBOX_SWARM_AGENT_THRESHOLD: usize = 16;"
+        },
+        {
+          "commit": "e7fd2039a",
+          "note": "agent inboxes: machine notices accumulate in a durable per-session inbox, 2026-11-19"
+        }
+      ]
+    },
+    {
+      "id": "agent-message",
+      "label": "[agent-message from ...]",
+      "kind": "subagents",
+      "channel": "user",
+      "trigger": "A parent, sibling or child sends agent_message.send(); in daemon sessions the message lands in the recipient's inbox and arrives inside an inbox wake row, and replies while busy coalesce into one notice.",
+      "purpose": "The only channel for subagent results: rlm.spawn returns a handle, never an answer.",
+      "tokens": {
+        "value": 200,
+        "basis": "estimated",
+        "scalesWith": "message length (capped at 16,384 chars)"
+      },
+      "excerpt": "format!(\"[agent-message from {sender}]\\n\\n{}\", payload.message)",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/session_engine/agent_messaging.rs",
+          "symbol": "[agent-message from {sender}]"
+        },
+        {
+          "path": "crates/pa-core/src/session_engine/agent_messaging.rs",
+          "symbol": "pub const DEFAULT_AGENT_MESSAGE_MAX_CHARS: usize = 16_384;"
+        },
+        {
+          "path": "crates/pa-types/src/inbox_notice.rs",
+          "symbol": "pub const INBOX_CLASS_AGENT_MESSAGE: &str = \"agent-message\";"
+        }
+      ]
+    },
+    {
+      "id": "heartbeat",
+      "label": "[heartbeat: ...]",
+      "kind": "reminder",
+      "channel": "user",
+      "trigger": "An agent-owned rlm_heartbeat job fires (default every 5 minutes), delivered as a steer or follow-up through the inbox, which keeps at most one waiting fire per job. Never in print mode.",
+      "when": [
+        {
+          "toggle": "non_interactive",
+          "is": false
+        }
+      ],
+      "purpose": "Scheduled self-prompts for long-running work.",
+      "excerpt": "\"[heartbeat: {schedule} run#{}]\\n\\n{}\",",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/session_engine/messages.rs",
+          "symbol": "[heartbeat: {schedule} run#{}]"
+        },
+        {
+          "path": "crates/pa-core/src/prompts/layers/core.md",
+          "symbol": "`interval` is a schedule string (default: every 5 minutes)"
+        },
+        {
+          "path": "crates/pa-core/src/prompts/system_prompt.rs",
+          "symbol": "This session has no daemon: heartbeats never fire"
+        },
+        {
+          "path": "crates/pa-daemon/src/scheduled_jobs.rs",
+          "symbol": "One waiting fire per job"
+        }
+      ]
+    },
+    {
+      "id": "goal-continuation",
+      "label": "[goal: continuation]",
+      "kind": "reminder",
+      "channel": "user",
+      "trigger": "An active thread goal is unfinished when the agent ends its turn; a budget-limit variant fires when the goal's token budget runs out.",
+      "purpose": "Keeps the agent working toward the goal until goal.complete().",
+      "tokens": {
+        "value": 270,
+        "basis": "estimated",
+        "scalesWith": "objective length"
+      },
+      "excerpt": "\"[goal: continuation]\\n\\nContinue working toward the active thread goal.\"",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/goals.rs",
+          "symbol": "[goal: continuation]"
+        },
+        {
+          "path": "crates/pa-core/src/goals.rs",
+          "symbol": "fn budget_limit_prompt"
+        }
+      ]
+    },
+    {
+      "id": "python-state",
+      "label": "[python-state]",
+      "kind": "environment",
+      "channel": "user",
+      "trigger": "After a compaction, once the kernel state has been checked.",
+      "purpose": "Tells the agent that its REPL variables survived the compaction and lists names that were pruned for exceeding the snapshot limit.",
+      "tokens": {
+        "value": 60,
+        "basis": "estimated",
+        "scalesWith": "number of defined names (list capped)"
+      },
+      "excerpt": "Your Python kernel persisted through compaction; its remaining variables, imports, and helpers are still available.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/session_engine/ipython_state.rs",
+          "symbol": "pub fn notice_content"
+        }
+      ]
+    }
+  ],
+  "compaction": [
+    {
+      "target": "Static system prompt",
+      "ref": "core-layer",
+      "fate": "kept",
+      "detail": "The system prompt is built at session creation and never rebuilt by refinement or compaction, so the cached prefix survives both. Since 2026-11-30 only a model switch rebuilds it.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/session_engine/engine.rs",
+          "symbol": "let system_prompt = crate::prompts::system_prompt::build_system_prompt("
+        },
+        {
+          "commit": "71766abb2"
+        },
+        {
+          "path": "crates/pa-core/src/session_engine/engine.rs",
+          "symbol": "pub async fn update_model_facts"
+        }
+      ]
+    },
+    {
+      "target": "Dynamic tail (skills, context, date)",
+      "ref": "environment",
+      "fate": "kept",
+      "detail": "Part of the same system prompt; the date stays the session's start date unless a model switch re-renders the prompt.",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/prompts/system_prompt.rs",
+          "symbol": "fn today"
+        }
+      ]
+    },
+    {
+      "target": "Harness digest",
+      "ref": "harness-digest",
+      "fate": "rebuilt",
+      "detail": "A fresh digest is rendered from disk at the compaction commit and stored on the compaction entry. It is attached mechanically, never through the summarizer, and leads the summary message, memories first.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/session_engine/compaction_exec.rs",
+          "symbol": "pub fn compaction_entry_for"
+        },
+        {
+          "path": "crates/pa-core/src/session_engine/messages.rs",
+          "symbol": "let digest_block = summary"
+        }
+      ]
+    },
+    {
+      "target": "Older conversation",
+      "fate": "summarized",
+      "detail": "Pi's checkpoint format plus an Outstanding Work section that records running subagents, bash handles, heartbeats and the goal with recovery pointers. Tool results are cut to 2,000 characters and keep a 500-character tail.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/session_engine/compaction.rs",
+          "symbol": "const SUMMARIZATION_PROMPT"
+        },
+        {
+          "path": "crates/pa-core/src/session_engine/compaction_utils.rs",
+          "symbol": "TOOL_RESULT_TAIL_CHARS"
+        },
+        {
+          "path": "crates/pa-core/src/session_engine/messages.rs",
+          "symbol": "COMPACTION_SUMMARY_PREFIX"
+        }
+      ]
+    },
+    {
+      "target": "Recent ~20k tokens",
+      "fate": "kept",
+      "detail": "keep_recent_tokens = 20,000 and reserve_tokens = 16,384 (Pi's defaults), triggered at up to 95% of the window by default, earlier when output and reserve headroom require it.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/session_engine/compaction.rs",
+          "symbol": "DEFAULT_KEEP_RECENT_TOKENS"
+        },
+        {
+          "path": "crates/pa-core/src/session_engine/compaction.rs",
+          "symbol": "COMPACT_THRESHOLD_RATIO"
+        },
+        {
+          "path": "crates/pa-core/src/session_engine/compaction.rs",
+          "symbol": "percentage.min(combined)"
+        }
+      ]
+    },
+    {
+      "target": "REPL namespace",
+      "fate": "persisted",
+      "detail": "The kernel stays alive through compaction, so data held in variables never had to be in context. Variables whose serialized form exceeds 16 MiB are removed, and a [python-state] notice follows.",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/session_engine/ipython_state.rs",
+          "symbol": "pub fn notice_content"
+        },
+        {
+          "path": "crates/pa-core/src/prompts/layers/core.md",
+          "symbol": "REPL state persists across compactions"
+        }
+      ]
+    },
+    {
+      "target": "Full transcript",
+      "fate": "persisted",
+      "detail": "The summarized messages stay queryable from Python through rlm.session.messages, which returns compacted-away rows (and family members' transcripts).",
+      "confidence": "verified",
+      "evidence": [
+        {
+          "path": "crates/pa-core/src/prompts/layers/core.md",
+          "symbol": "including the messages compaction summarized away"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+[
+  { "id": "intake", "label": "Intake", "description": "A message arrives and is admitted: parsed for commands, routed to a session, or queued as a steer or follow-up if a run is already active." },
+  { "id": "assemble", "label": "Assemble context", "description": "The harness builds the request: system prompt, instruction files, tool schemas, memory, and per-turn facts." },
+  { "id": "budget", "label": "Budget context", "description": "The harness checks the token budget and trims, prunes, or compacts history before it can overflow." },
+  { "id": "sample", "label": "Sample", "description": "The model is called, almost always streaming, with retries and fallback on transient errors." },
+  { "id": "dispatch", "label": "Dispatch tools", "description": "Tool calls are parsed out of the response and scheduled, sometimes before the response has finished streaming." },
+  { "id": "gate", "label": "Gate", "description": "Policy decides whether a call may run: rules, a human prompt, an LLM reviewer, or nothing at all." },
+  { "id": "execute", "label": "Execute", "description": "Tools run, serially or in parallel, inside or outside a sandbox." },
+  { "id": "integrate", "label": "Integrate results", "description": "Results are truncated or spilled to disk and appended to the context the next sample will see." },
+  { "id": "decide", "label": "Continue or stop", "description": "The loop repeats while tools were called or input is pending; stop hooks and guards can force another round or end the turn." },
+  { "id": "persist", "label": "Persist", "description": "The transcript, memory, and side effects are written so the session can be resumed, searched, or learned from." }
+]
