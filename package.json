@@ -21,8 +21,8 @@
     "build:prototype-data": "node scripts/build-prototype-data.ts"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
-    "playwright-core": "1.65.2",
+    "@types/node": "26.6.12",
+    "playwright-core": "1.66.0",
     "typescript": "7.0.2",
     "vitest": "5.1.2",
     "zod": "4.6.7"
