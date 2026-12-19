@@ -9,7 +9,16 @@
 <meta property="og:type" content="website">
 <meta property="og:title" content="One Turn · harnessviz">
 <meta property="og:description" content="A short animated film that follows one request through an AI coding-agent harness, drawn from the source of ten of them.">
+<meta property="og:url" content="https://davisbuilds.net/harnessviz/">
+<meta property="og:image" content="https://davisbuilds.net/harnessviz/film/share.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="One frame of the film: a bar for each of ten AI coding-agent harnesses, showing how many tokens its first request sends.">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://davisbuilds.net/harnessviz/film/share.png">
+<meta name="twitter:image:alt" content="One frame of the film: a bar for each of ten AI coding-agent harnesses, showing how many tokens its first request sends.">
+<link rel="canonical" href="https://davisbuilds.net/harnessviz/">
 <link rel="preload" href="film/fonts/jetbrains-mono-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="film/fonts/newsreader-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
 <style>
@@ -38,8 +47,11 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 button:focus-visible, a:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 4px; }
 
 .top { display: flex; align-items: center; gap: 16px; padding: 12px var(--pad) 6px; min-width: 0; }
+.id { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; flex: none; }
 .mark { font: 500 12px/1 var(--mono); letter-spacing: 0.18em; text-transform: uppercase; color: var(--ink2); white-space: nowrap; }
 .mark b { color: var(--ink); font-weight: 700; }
+.home { font: 400 10.5px/1 var(--mono); letter-spacing: .04em; color: var(--ink2); text-decoration: none; white-space: nowrap; padding: 7px 0; margin: -7px 0; }
+.home:hover { color: var(--ink); text-decoration: underline; text-decoration-color: var(--ink3); text-underline-offset: 3px; }
 .who { display: flex; gap: 6px; margin-left: auto; overflow-x: auto; scrollbar-width: none; min-width: 0; padding: 2px; }
 .who::-webkit-scrollbar { display: none; }
 .who button {
@@ -157,7 +169,10 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible { outline: 2px s
 </head>
 <body>
 <header class="top">
-  <span class="mark"><b>harnessviz</b> · one turn</span>
+  <div class="id">
+    <span class="mark"><b>harnessviz</b> · one turn</span>
+    <a class="home" id="home" href="https://davisbuilds.net/">davisbuilds.net</a>
+  </div>
   <nav class="who" id="who" aria-label="Harness"></nav>
   <button class="icon" id="theme" type="button" aria-label="Switch between dark and light" title="Dark / light">
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 0 0 11z" fill="currentColor" stroke="none"/></svg>
