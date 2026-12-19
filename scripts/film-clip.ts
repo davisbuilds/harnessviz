@@ -25,7 +25,7 @@ export const FORMATS: Record<string, { width: number; height: number; scale: num
 
 const HIDE: Record<Shot["ui"], string> = {
   full: "",
-  mark: ".bar, #bigplay { display: none !important; } #who, #theme { visibility: hidden !important; }",
+  mark: ".bar, #bigplay, #home { display: none !important; } #who, #theme { visibility: hidden !important; }",
   none: ".bar, #bigplay, .top { display: none !important; } body { grid-template-rows: minmax(300px, 1fr) auto !important; }",
 };
 

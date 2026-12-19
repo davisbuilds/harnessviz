@@ -5,7 +5,10 @@ import { DATA_DIR } from "../src/data/load.ts";
 
 const PAGE = join(DATA_DIR, "..", "prototypes");
 const html = readFileSync(join(PAGE, "film.html"), "utf8");
-const loaded = [...html.matchAll(/<(?:link|script|img|source|iframe)\b[^>]*?\b(?:href|src)="([^"]+)"/g)].map((m) => m[1]!);
+const ADDRESS = "https://davisbuilds.net/harnessviz/";
+const tags = [...html.matchAll(/<(?:link|script|img|source|iframe)\b[^>]*>/g)].map((m) => m[0]);
+const loaded = tags.filter((t) => !/\brel="canonical"/.test(t)).flatMap((t) => /\b(?:href|src)="([^"]+)"/.exec(t)?.[1] ?? []);
+const meta = (key: string) => new RegExp(`<meta (?:property|name)="${key}" content="([^"]+)"`).exec(html)?.[1];
 const cssUrls = [...html.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)].map((m) => m[1]!);
 const faces = [...html.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((m) => ({
   family: /font-family:\s*["']([^"']+)["']/.exec(m[1]!)?.[1] ?? "",
@@ -45,7 +48,6 @@ describe("the film page", () => {
   });
 
   it("describes itself to a link preview", () => {
-    const meta = (key: string) => new RegExp(`<meta (?:property|name)="${key}" content="([^"]+)"`).exec(html)?.[1];
     const title = /<title>([^<]+)<\/title>/.exec(html)![1];
     expect(meta("og:title")).toBe(title);
     expect(meta("og:description")).toBe(meta("description"));
@@ -55,5 +57,29 @@ describe("the film page", () => {
     const png = readFileSync(image);
     expect(png.subarray(1, 4).toString("latin1")).toBe("PNG");
     expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
+  });
+
+  it("names its public address, and a share picture a preview can fetch from there", () => {
+    expect(/<link rel="canonical" href="([^"]+)">/.exec(html)?.[1]).toBe(ADDRESS);
+    expect(meta("og:url")).toBe(ADDRESS);
+    const image = meta("og:image")!;
+    expect(meta("twitter:image")).toBe(image);
+    expect(image.startsWith(ADDRESS)).toBe(true);
+    const file = join(PAGE, image.slice(ADDRESS.length));
+    expect(existsSync(file), file).toBe(true);
+    const png = readFileSync(file);
+    expect(meta("og:image:type")).toBe("image/png");
+    expect([Number(meta("og:image:width")), Number(meta("og:image:height"))]).toEqual([png.readUInt32BE(16), png.readUInt32BE(20)]);
+    expect(meta("og:image:alt")?.length).toBeGreaterThan(20);
+    expect(meta("twitter:image:alt")).toBe(meta("og:image:alt"));
+  });
+
+  it("links home to the site that serves it", () => {
+    const home = /<a\b[^>]*\bid="home"[^>]*>/.exec(html)?.[0];
+    expect(home).toBeDefined();
+    expect(/\bhref="([^"]+)"/.exec(home!)?.[1]).toBe(new URL("/", ADDRESS).href);
+    expect(home).not.toMatch(/target=|tabindex="-1"/);
+    const header = /<header class="top">[\s\S]*?<\/header>/.exec(html)?.[0] ?? "";
+    expect(header).toContain('id="home"');
   });
 });

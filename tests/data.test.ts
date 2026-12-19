@@ -220,8 +220,9 @@ describe("publication hygiene", () => {
         readFileSync(file, "utf8")
           .split("\n")
           .forEach((line, i) => {
-            const match = line.match(pattern);
-            if (match && !ALLOWED_EMAILS.has(match[0]) && !ALLOWED_EMAIL_DOMAINS.test(match[0])) hits.push(`${relative(REPO_ROOT, file)}:${i + 1}: ${match[0]}`);
+            for (const [match] of line.matchAll(new RegExp(pattern, "g"))) {
+              if (!ALLOWED_EMAILS.has(match) && !ALLOWED_EMAIL_DOMAINS.test(match)) hits.push(`${relative(REPO_ROOT, file)}:${i + 1}: ${match}`);
+            }
           });
       }
       expect(hits).toEqual([]);

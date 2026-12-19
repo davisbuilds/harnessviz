@@ -98,11 +98,12 @@ describe("the film in a browser", () => {
       try {
         const seen = await film.page.evaluate(`(() => {
           const box = (sel) => { const el = document.querySelector(sel), r = el.getBoundingClientRect(); return getComputedStyle(el).display === "none" || getComputedStyle(el).visibility === "hidden" ? 0 : r.height; };
-          return { stage: box("#film"), view: innerHeight, mark: box(".mark"), who: box("#who"), bar: box(".bar") };
-        })()`) as { stage: number; view: number; mark: number; who: number; bar: number };
+          return { stage: box("#film"), view: innerHeight, mark: box(".mark"), who: box("#who"), home: box("#home"), bar: box(".bar") };
+        })()`) as { stage: number; view: number; mark: number; who: number; home: number; bar: number };
         expect(seen.stage, ui).toBeGreaterThan(seen.view * 0.4);
         expect(seen.mark > 0, ui).toBe(ui !== "none");
         expect(seen.who > 0, ui).toBe(ui === "full");
+        expect(seen.home > 0, ui).toBe(ui === "full");
         expect(seen.bar > 0, ui).toBe(ui === "full");
       } finally {
         await film.close();
