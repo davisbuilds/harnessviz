@@ -55,7 +55,7 @@ pnpm film:clip --still 100 --format share --out prototypes/film/share.png
 pnpm film:clip --help
 ```
 
-A clip keeps the title and hides the harness picker and the transport unless `--ui full` asks for them. Recording runs at about a quarter of real time at 1080p60 on an M-series Mac. The last command above regenerates the link-preview picture; rerun it when the film's second chapter or its colors change.
+A clip keeps the title and hides the harness picker, the link home and the transport unless `--ui full` asks for them. Recording runs at about a quarter of real time at 1080p60 on an M-series Mac. The last command above regenerates the link-preview picture; rerun it when the film's second chapter or its colors change.
 
 ## Check the film in a real browser
 
@@ -90,7 +90,8 @@ Harnesses move weekly. To refresh one:
 2. Re-run its deep dive against the 15-section outline in `research/README.md`, or diff the upstream history since the old ref and update the report by hand.
 3. Update `data/harnesses/<id>.json` (`source.ref`, `asOf`, `commitCount`, changed dimensions), add timeline entries, and re-check any theme instance that cites it.
 4. Lower `confidence` to `reported` for anything you did not re-check yourself.
-5. Run `pnpm check` and `pnpm verify:evidence`.
+5. Run `pnpm build:prototype-data` and commit the regenerated `prototypes/data.js` with the data; `pnpm check` fails while it is stale.
+6. Run `pnpm check` and `pnpm verify:evidence`.
 
 ## Add a harness
 

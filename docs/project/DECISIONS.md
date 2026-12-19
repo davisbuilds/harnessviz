@@ -8,6 +8,10 @@ The film is the design direction (below). Open: which chapters to add next and i
 
 ## Settled
 
+### The film is served at davisbuilds.net/harnessviz/ from a committed bundle (2026-12-18)
+
+Until the Astro site exists, the film is published as an ordinary first-party static page at `https://davisbuilds.net/harnessviz/`. davisbuilds.net copies `prototypes/film.html` (as `harnessviz/index.html`), `prototypes/film/` and `prototypes/data.js` from this repository at a pinned commit, with no build step on its side, and moves the pin to publish a new version. The contract is that at any commit on `main` those three paths are the complete, working film. That is why `prototypes/data.js` is committed rather than generated (a test in `pnpm check` holds it equal to what the builder makes), why the page names its public address in its head tags, and why it carries a small link home in its own header instead of the site's header. Building the bundle on the site's side instead would give that site this repository's toolchain and data. This interim arrangement does not change the decision below that the eventual Astro site lives in its own repository.
+
 ### Design direction: one film (2026-12-15)
 
 The maintainer found eight prototypes too many to evaluate and the pages too dense with text, and handed design authority to the agent for now, with this brief: keep the building blocks, make the visualizations beautiful and explanatory, and make it feel like a live explainer video. The direction taken is one film, `prototypes/film.html` ("One turn"), instead of a set of pages:
